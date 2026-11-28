@@ -81,37 +81,6 @@ set_affinity() {
     done
 }
 
-get_napi_threads() {
-
-  local comm comm_path id pid
-
-  TX_NAPI_ID=
-  TX_PID=
-  RX_NAPI_ID=
-  RX_PID=
-
-  for comm_path in /proc/[0-9]*/comm; do
-    read -r comm < "$comm_path"
-    case "$comm" in
-      napi/eth0-[0-9]*)
-        id="${comm##*-}"
-        pid="${comm_path#/proc/}"
-        pid="${pid%/comm}"
-
-        if [ -z "$TX_NAPI_ID" ] || [ "$id" -lt "$TX_NAPI_ID" ]; then
-          TX_NAPI_ID="$id"
-          TX_PID="$pid"
-        fi
-
-        if [ -z "$RX_NAPI_ID" ] || [ "$id" -gt "$RX_NAPI_ID" ]; then
-          RX_NAPI_ID="$id"
-          RX_PID="$pid"
-        fi
-        ;;
-    esac
-  done
-}
-
 set_thread_affinity() {
 
   local pid="$1" affinity="$2" bitmask
@@ -121,26 +90,78 @@ set_thread_affinity() {
     taskset -p "$bitmask" "$pid" >/dev/null
 }
 
+######################################################################
+### Prints the PIDs of the threads whose name starts with the given
+### prefix, one per line, lowest PID first. The EDMA's NAPI threads all
+### carry the same name; the driver starts them in the order of its
+### rings, so the lowest PID is the thread of the first ring. The order
+### /proc lists them in is not that: it sorts PIDs as text, 1000
+### before 998.
+## 1st argument: start of the thread name ("napi/edma_rx-") (req)
+######################################################################
+
+threads_by_prefix() {
+
+  local prefix="$1" comm comm_path pid
+
+  for comm_path in /proc/[0-9]*/comm; do
+    read -r comm < "$comm_path" 2>/dev/null || continue
+    case "$comm" in
+      "$prefix"*) ;;
+      *) continue ;;
+    esac
+    pid="${comm_path#/proc/}"
+    echo "${pid%/comm}"
+  done | sort -n
+}
+
+######################################################################
+### Gives every thread whose name starts with the given prefix a CPU
+### of its own: the one with the lowest PID goes to CPU 0, the next to
+### CPU 1 and so on, starting over when the CPUs run out. For the EDMA
+### that puts the thread of ring n on the CPU its interrupt goes to.
+## 1st argument: start of the thread name ("napi/edma_rx-") (req)
+######################################################################
+
+spread_threads() {
+
+  local prefix="$1" pid cpu=0 ncpu
+
+  ncpu=$(grep -c '^processor' /proc/cpuinfo)
+
+  for pid in $(threads_by_prefix "$prefix"); do
+    set_thread_affinity "$pid" "$cpu"
+    cpu=$(( (cpu + 1) % ncpu ))
+  done
+}
+
 enable_affinity_edma() {
 
-  local seconds=0
+  local seconds=0 n ncpu
 
+  # The EDMA polls every RX ring in a NAPI thread named after the netdev
+  # the driver hangs them on: napi/edma_rx-<id>. The TX completion rings
+  # are polled in softirq context, on the CPU their interrupt goes to,
+  # and have no threads.
   while [ "$seconds" -lt 60 ]; do
-    get_napi_threads
-    [ -n "$RX_PID" ] && [ -n "$TX_PID" ] &&
-      [ "$RX_PID" != "$TX_PID" ] && break
+    [ -n "$(threads_by_prefix 'napi/edma_rx-')" ] && break
 
     seconds=$((seconds + 1))
     sleep 1
   done
 
-  [ -n "$RX_PID" ] && [ -n "$TX_PID" ] &&
-    [ "$RX_PID" != "$TX_PID" ] || return
+  [ -n "$(threads_by_prefix 'napi/edma_rx-')" ] || return
 
-  set_affinity 'edma_rxdesc' 1
-  set_thread_affinity "$RX_PID" 1
-  set_affinity 'edma_txcmpl' 2
-  set_thread_affinity "$TX_PID" 2
+  spread_threads 'napi/edma_rx-'
+
+  # The interrupts carry the number of the ring they belong to, counted
+  # from 0, and go to the CPU of that number.
+  ncpu=$(grep -c '^processor' /proc/cpuinfo)
+  for n in 0 1 2 3; do
+    set_affinity "edma_rxdesc$n" $((n % ncpu))
+    set_affinity "edma_rxfill$n" $((n % ncpu))
+    set_affinity "edma_txcmpl$n" $((n % ncpu))
+  done
 }
 
 enable_affinity_ipq807x() {

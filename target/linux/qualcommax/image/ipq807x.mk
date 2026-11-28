@@ -191,6 +191,7 @@ ifneq ($(CONFIG_TARGET_ROOTFS_INITRAMFS),)
 endif
 	DEVICE_PACKAGES := \
 		ipq-wifi-buffalo_wxr-5950ax12 \
+		devlink \
 		dumpimage \
 		fdt-utils
 endef

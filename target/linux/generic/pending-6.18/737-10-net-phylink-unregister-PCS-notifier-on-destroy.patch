@@ -1,0 +1,107 @@
+From: Guangda Ji <quanta.guangda.ji@gmail.com>
+Date: Tue, 17 Nov 2026 20:18:02 -0700
+Subject: [PATCH] net: phylink: unregister PCS notifier on destroy
+
+phylink_create() puts the notifier block that sits inside struct phylink
+on the global fwnode PCS notifier chain whenever the MAC sets
+pcs_interfaces, so that a PCS provider that shows up later can be added
+to the phylink instance. Nothing ever takes it off the chain again:
+phylink_destroy() frees the phylink instance with its notifier block
+still linked into the chain, and so do the error exits of
+phylink_create() that come after the registration. There is not even a
+function to unregister with.
+
+Every phylink instance that is destroyed leaves a dangling entry behind.
+The next registration walks the chain through freed memory.
+
+This was hit with a MAC driver built as a module that creates one
+phylink instance per port. Unloading and reloading the module went well
+three times; the fourth load crashed in notifier_chain_register(), called
+from register_fwnode_pcs_notifier() in phylink_create().
+
+Add unregister_fwnode_pcs_notifier() next to
+register_fwnode_pcs_notifier(), with a stub for when CONFIG_FWNODE_PCS is
+off. Call it from phylink_destroy() and from the error exits of
+phylink_create() that follow the registration, under the same condition
+the registration is made under.
+
+Signed-off-by: Guangda Ji <quanta.guangda.ji@gmail.com>
+---
+ drivers/net/pcs/pcs.c     |  6 ++++++
+ drivers/net/phy/phylink.c |  8 ++++++++
+ include/linux/pcs/pcs.h   | 18 ++++++++++++++++++
+ 3 files changed, 32 insertions(+)
+
+--- a/drivers/net/pcs/pcs.c
++++ b/drivers/net/pcs/pcs.c
+@@ -30,6 +30,12 @@
+ }
+ EXPORT_SYMBOL_GPL(register_fwnode_pcs_notifier);
+ 
++int unregister_fwnode_pcs_notifier(struct notifier_block *nb)
++{
++	return blocking_notifier_chain_unregister(&fwnode_pcs_notify_list, nb);
++}
++EXPORT_SYMBOL_GPL(unregister_fwnode_pcs_notifier);
++
+ struct phylink_pcs *fwnode_pcs_simple_get(struct fwnode_reference_args *pcsspec,
+ 					  void *data)
+ {
+--- a/drivers/net/phy/phylink.c
++++ b/drivers/net/phy/phylink.c
+@@ -2170,6 +2170,8 @@
+ 	if (pl->link_gpio)
+ 		gpiod_put(pl->link_gpio);
+ free_pl:
++	if (!phy_interface_empty(config->pcs_interfaces))
++		unregister_fwnode_pcs_notifier(&pl->fwnode_pcs_nb);
+ 	kfree(pl);
+ 	return ERR_PTR(ret);
+ }
+@@ -2188,6 +2190,12 @@
+ {
+ 	struct phylink_pcs *pcs, *tmp;
+ 
++	/* The notifier block lives in pl: take it off the chain before pl
++	 * is freed.
++	 */
++	if (!phy_interface_empty(pl->config->pcs_interfaces))
++		unregister_fwnode_pcs_notifier(&pl->fwnode_pcs_nb);
++
+ 	sfp_bus_del_upstream(pl->sfp_bus);
+ 	if (pl->link_gpio)
+ 		gpiod_put(pl->link_gpio);
+--- a/include/linux/pcs/pcs.h
++++ b/include/linux/pcs/pcs.h
+@@ -23,6 +23,19 @@
+ int register_fwnode_pcs_notifier(struct notifier_block *nb);
+ 
+ /**
++ * unregister_fwnode_pcs_notifier - Unregister a notifier block for fwnode
++ *				    PCS events
++ * @nb: pointer to the notifier block
++ *
++ * Removes a notifier block registered with register_fwnode_pcs_notifier()
++ * from the fwnode_pcs_notify_list blocking notifier chain. It has to be
++ * called before the memory holding the notifier block is freed.
++ *
++ * Returns 0 or a negative error.
++ */
++int unregister_fwnode_pcs_notifier(struct notifier_block *nb);
++
++/**
+  * fwnode_pcs_get - Retrieves a PCS from a firmware node
+  * @fwnode: firmware node
+  * @index: index fwnode PCS handle in firmware node
+@@ -79,6 +92,11 @@
+ {
+ 	return -EOPNOTSUPP;
+ }
++
++static inline int unregister_fwnode_pcs_notifier(struct notifier_block *nb)
++{
++	return -EOPNOTSUPP;
++}
+ 
+ static inline struct phylink_pcs *fwnode_pcs_get(struct fwnode_handle *fwnode,
+ 						 int index)
