@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
 %YAML 1.2
 ---
 $id: http://devicetree.org/schemas/net/qcom,ipq8074-ppe.yaml#
@@ -113,11 +113,39 @@ properties:
         minItems: 33
         maxItems: 33
         items:
-          oneOf:
-            - pattern: '^txcmpl_[0-7]$'
-            - pattern: '^rxfill_[0-7]$'
-            - pattern: '^rxdesc_([0-9]|1[0-5])$'
-            - const: misc
+          - const: txcmpl_0
+          - const: txcmpl_1
+          - const: txcmpl_2
+          - const: txcmpl_3
+          - const: txcmpl_4
+          - const: txcmpl_5
+          - const: txcmpl_6
+          - const: txcmpl_7
+          - const: rxfill_0
+          - const: rxfill_1
+          - const: rxfill_2
+          - const: rxfill_3
+          - const: rxfill_4
+          - const: rxfill_5
+          - const: rxfill_6
+          - const: rxfill_7
+          - const: rxdesc_0
+          - const: rxdesc_1
+          - const: rxdesc_2
+          - const: rxdesc_3
+          - const: rxdesc_4
+          - const: rxdesc_5
+          - const: rxdesc_6
+          - const: rxdesc_7
+          - const: rxdesc_8
+          - const: rxdesc_9
+          - const: rxdesc_10
+          - const: rxdesc_11
+          - const: rxdesc_12
+          - const: rxdesc_13
+          - const: rxdesc_14
+          - const: rxdesc_15
+          - const: misc
         description:
           Interrupts "txcmpl_[0-7]" are the Ethernet DMA TX completion ring interrupts.
           Interrupts "rxfill_[0-7]" are the Ethernet DMA RX fill ring interrupts.
@@ -134,7 +162,7 @@ properties:
 
   ethernet-ports:
     patternProperties:
-      "^ethernet-port@[1-6]$":
+      "^ethernet-port@[0-9a-f]+$":
         type: object
         unevaluatedProperties: false
         $ref: ethernet-switch-port.yaml#

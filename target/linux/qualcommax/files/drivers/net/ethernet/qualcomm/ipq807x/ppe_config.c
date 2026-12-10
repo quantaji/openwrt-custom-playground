@@ -6,12 +6,22 @@
  * qca_ppe_scheduler.c and qca_ppe_main.c.
  */
 
+#include <linux/array_size.h>
+#include <linux/bitfield.h>
+#include <linux/bits.h>
 #include <linux/delay.h>
+#include <linux/dev_printk.h>
+#include <linux/errno.h>
+#include <linux/if_ether.h>
 #include <linux/if_vlan.h>
+#include <linux/mutex.h>
 #include <linux/random.h>
+#include <linux/regmap.h>
+#include <linux/types.h>
 
-#include "ppe.h"
 #include "edma_regs.h"
+#include "ppe.h"
+#include "ppe_regs.h"
 
 struct psch_tdm_entry {
 	u8 en_port;
@@ -39,9 +49,11 @@ enum bm_tdm_dir {
 	TDM_DIR_EGRESS,
 };
 
-/* HPPE (IPQ807x) port scheduler TDM -- 50 entries
- * Source: ssdk_hppe.c port_schedulerTDM_PORT_CPU_tbl[] */
-const struct psch_tdm_entry hppe_psch_tdm[] = {
+/*
+ * HPPE (IPQ807x) port scheduler TDM -- 50 entries
+ * Source: ssdk_hppe.c port_schedulerTDM_PORT_CPU_tbl[]
+ */
+static const struct psch_tdm_entry hppe_psch_tdm[] = {
 	{ TDM_PORT_FAB_1, TDM_PORT_CPU },
 	{ TDM_PORT_PHY_4, TDM_PORT_FAB_0 },
 	{ TDM_PORT_CPU, TDM_PORT_FAB_1 },
@@ -94,9 +106,11 @@ const struct psch_tdm_entry hppe_psch_tdm[] = {
 	{ TDM_PORT_FAB_0, TDM_PORT_PHY_4 },
 };
 
-/* HPPE buffer manager TDM -- 96 entries
- * Source: ssdk_hppe.c port_tdmTDM_PORT_CPU_tbl[] */
-const struct bm_tdm_entry hppe_bm_tdm[] = {
+/*
+ * HPPE buffer manager TDM -- 96 entries
+ * Source: ssdk_hppe.c port_tdmTDM_PORT_CPU_tbl[]
+ */
+static const struct bm_tdm_entry hppe_bm_tdm[] = {
 	{ TDM_PORT_CPU, TDM_DIR_INGRESS },
 	{ TDM_PORT_FAB_0, TDM_DIR_EGRESS },
 	{ TDM_PORT_FAB_0, TDM_DIR_INGRESS },
@@ -263,7 +277,8 @@ static void ppe_config_tdm(struct ppe_device *ppe_dev)
 		     PPE_TDM_EN);
 }
 
-/* The buffer manager counts the buffers every source of frames holds in the
+/*
+ * The buffer manager counts the buffers every source of frames holds in the
  * PPE and, when one holds too many, holds that source back (flow control).
  *
  * What the host sends is counted on one of eight sources on the CPU side:
@@ -298,8 +313,8 @@ static void ppe_config_bm(struct ppe_device *ppe_dev)
 		     FIELD_PREP(PPE_BM_SHARED_LIMIT, d->bm_group_buf));
 
 	for (i = 0; i < PPE_BM_PORTS; i++) {
-		u16 react;
 		u32 w0, w1;
+		u16 react;
 
 		if (i < PPE_BM_PHY_START)
 			react = 100;
@@ -321,7 +336,7 @@ static void ppe_config_bm(struct ppe_device *ppe_dev)
 }
 
 static void ppe_qm_map_set(struct ppe_device *ppe_dev, u32 index,
-			    u8 queue_base, u8 profile)
+			   u8 queue_base, u8 profile)
 {
 	regmap_write(ppe_dev->regmap, PPE_QM_UCAST_MAP(index),
 		     FIELD_PREP(PPE_QM_PROFILE_ID, profile) |
@@ -347,7 +362,8 @@ static void ppe_config_qm(struct ppe_device *ppe_dev)
 	const struct ppe_soc_data *d = ppe_dev->soc;
 	int i, pri;
 
-	/* qca_ppe and qca-ssdk start service codes 3 and 4 at queue 128, which
+	/*
+	 * qca_ppe and qca-ssdk start service codes 3 and 4 at queue 128, which
 	 * is a firmware's. Nothing takes frames out of that queue while no
 	 * firmware runs: frames put there on purpose never reached the host
 	 * and stayed in the PPE. They start at the host's first queue instead.
@@ -361,14 +377,15 @@ static void ppe_config_qm(struct ppe_device *ppe_dev)
 	ppe_qm_map_set(ppe_dev, QM_SERVICE_CODE_OFFSET + 6, 8, 0);
 	ppe_qm_map_set(ppe_dev, QM_SERVICE_CODE_OFFSET + 7, 240, 0);
 
-	/* Packets for the CPU port start at the host's first queue; the hash
+	/*
+	 * Packets for the CPU port start at the host's first queue; the hash
 	 * below adds the rest.
 	 */
 	for (i = 0; i < PPE_NUM_PORTS; i++)
 		ppe_qm_map_set(ppe_dev, QM_VP_PORT_OFFSET + i,
-				i == QCA_PPE_CPU_PORT ?
-				d->edma_host_queue_base : port_queue_base[i],
-				i);
+			       i == QCA_PPE_CPU_PORT ?
+			       d->edma_host_queue_base : port_queue_base[i],
+			       i);
 
 	for (i = 0; i < PPE_NUM_PORTS; i++) {
 		u8 max_pri = port_l0_cdrr_num[i];
@@ -383,11 +400,13 @@ static void ppe_config_qm(struct ppe_device *ppe_dev)
 			if (i == 0) {
 				profile = 0;
 				regmap_write(ppe_dev->regmap,
-					     PPE_QM_UCAST_PRI_MAP(profile * 16 + pri),
+					     PPE_QM_UCAST_PRI_MAP(profile * 16 +
+								  pri),
 					     FIELD_PREP(PPE_QM_PRI_CLASS, cls));
 				profile = 15;
 				regmap_write(ppe_dev->regmap,
-					     PPE_QM_UCAST_PRI_MAP(profile * 16 + pri),
+					     PPE_QM_UCAST_PRI_MAP(profile * 16 +
+								  pri),
 					     FIELD_PREP(PPE_QM_PRI_CLASS, cls));
 			} else {
 				regmap_write(ppe_dev->regmap,
@@ -398,11 +417,14 @@ static void ppe_config_qm(struct ppe_device *ppe_dev)
 	}
 
 	for (i = 0; i < 256; i++) {
-		regmap_write(ppe_dev->regmap, PPE_QM_UCAST_HASH_MAP(15 * 256 + i), 0);
-		regmap_write(ppe_dev->regmap, PPE_QM_UCAST_HASH_MAP(14 * 256 + i), 0);
+		regmap_write(ppe_dev->regmap,
+			     PPE_QM_UCAST_HASH_MAP(15 * 256 + i), 0);
+		regmap_write(ppe_dev->regmap,
+			     PPE_QM_UCAST_HASH_MAP(14 * 256 + i), 0);
 	}
 
-	/* The CPU port's profile: each of the 256 hash values picks one of the
+	/*
+	 * The CPU port's profile: each of the 256 hash values picks one of the
 	 * host's queues, in turn, so that flows are spread evenly over as
 	 * many queues as CPUs take packets.
 	 */
@@ -411,14 +433,15 @@ static void ppe_config_qm(struct ppe_device *ppe_dev)
 			     FIELD_PREP(PPE_QM_HASH_CLASS,
 					i % ppe_dev->num_rx_groups));
 
-	/* Packets sent to the CPU for a reason of their own are looked up by
+	/*
+	 * Packets sent to the CPU for a reason of their own are looked up by
 	 * that reason, not by the CPU port. Every reason starts at the
 	 * host's first queue as well; qca_ppe wrote entry 101 only and left
 	 * the others at their reset value, queue 0.
 	 */
 	for (i = 0; i < PPE_MAX_CPU_CODES; i++)
 		ppe_qm_map_set(ppe_dev, QM_CPU_CODE_OFFSET + i,
-				d->edma_host_queue_base, 0);
+			       d->edma_host_queue_base, 0);
 
 	for (i = 0; i < PPE_MAX_SERVICE_CODES; i++) {
 		u32 idx = QM_SERVICE_CODE_OFFSET + (1 << 8) + i;
@@ -426,17 +449,19 @@ static void ppe_config_qm(struct ppe_device *ppe_dev)
 		if (i == 2 || i == 6)
 			ppe_qm_map_set(ppe_dev, idx, 8, 0);
 		else if (i == 3 || i == 4)
-			ppe_qm_map_set(ppe_dev, idx, d->edma_host_queue_base, 0);
+			ppe_qm_map_set(ppe_dev, idx, d->edma_host_queue_base,
+				       0);
 		else
 			ppe_qm_map_set(ppe_dev, idx, 4, 0);
 	}
 
 	for (i = 0; i < PPE_MAX_CPU_CODES; i++)
-		ppe_qm_map_set(ppe_dev, QM_CPU_CODE_OFFSET + (1 << 8) + i, 4, 0);
+		ppe_qm_map_set(ppe_dev, QM_CPU_CODE_OFFSET + (1 << 8) + i, 4,
+			       0);
 
 	for (i = 0; i < PPE_NUM_PORTS; i++)
 		ppe_qm_map_set(ppe_dev, QM_VP_PORT_OFFSET + (1 << 8) + i,
-				port_queue_base[i], i);
+			       port_queue_base[i], i);
 
 	for (i = PPE_NUM_PORTS; i < PPE_MAX_VPORT; i++)
 		ppe_qm_map_set(ppe_dev, QM_VP_PORT_OFFSET + (1 << 8) + i, 4, 0);
@@ -457,9 +482,11 @@ static void ppe_config_qm(struct ppe_device *ppe_dev)
 		regmap_write(ppe_dev->regmap, PPE_QM_AC_MUL_W0(i),
 			     PPE_AC_MUL_EN |
 			     FIELD_PREP(PPE_AC_MUL_CEILING, d->qm_ceiling) |
-			     FIELD_PREP(PPE_AC_MUL_GRN_MAX_LO, d->qm_green_max & 0x1f));
+			     FIELD_PREP(PPE_AC_MUL_GRN_MAX_LO,
+					d->qm_green_max & 0x1f));
 		regmap_write(ppe_dev->regmap, PPE_QM_AC_MUL_W1(i),
-			     FIELD_PREP(PPE_AC_MUL_GRN_MAX_HI, d->qm_green_max >> 5));
+			     FIELD_PREP(PPE_AC_MUL_GRN_MAX_HI,
+					d->qm_green_max >> 5));
 		regmap_write(ppe_dev->regmap, PPE_QM_AC_MUL_W2(i),
 			     FIELD_PREP(PPE_AC_MUL_GRN_RESUME_HI, 36));
 	}
@@ -499,7 +526,8 @@ static const struct l1_cfg l1_cfg[] = {
 	{ 61, 7, 1, 33 },
 };
 
-/* The host's queues in the scheduler. Each one hangs alone under a scheduler
+/*
+ * The host's queues in the scheduler. Each one hangs alone under a scheduler
  * node of its own, at priority 0, with a round-robin node of its own: at this
  * level no two of them share a round-robin node. The scheduler nodes all hang
  * under the CPU port at priority 0, where they take turns with each other
@@ -560,22 +588,32 @@ struct l0_cfg {
 	u8 edrr;
 };
 
-static const struct l0_cfg l0_port0[] = {
-	{   0, 0, 0, 0, 0, 0, 0 }, {   4, 0, 0, 0, 0, 0, 0 },
-	{   8, 0, 0, 0, 0, 0, 0 }, { 256, 0, 0, 0, 0, 0, 0 },
-	{ 260, 0, 0, 0, 0, 0, 0 },
-	{   1, 0, 0, 1, 1, 1, 1 }, {   5, 0, 0, 1, 1, 1, 1 },
-	{   9, 0, 0, 1, 1, 1, 1 }, { 257, 0, 0, 1, 1, 1, 1 },
-	{ 261, 0, 0, 1, 1, 1, 1 },
-	{   2, 0, 0, 2, 2, 2, 2 }, {   6, 0, 0, 2, 2, 2, 2 },
-	{  10, 0, 0, 2, 2, 2, 2 }, { 258, 0, 0, 2, 2, 2, 2 },
-	{ 262, 0, 0, 2, 2, 2, 2 },
-	{   3, 0, 0, 3, 3, 3, 3 }, {   7, 0, 0, 3, 3, 3, 3 },
-	{  11, 0, 0, 3, 3, 3, 3 }, { 259, 0, 0, 3, 3, 3, 3 },
-	{ 263, 0, 0, 3, 3, 3, 3 },
+/* A queue of the CPU port in the first scheduler level */
+struct l0_port0_cfg {
+	u16 queue;
+	u8 cpri;
+	u8 cdrr;
+	u8 epri;
+	u8 edrr;
 };
 
-static void ppe_l0_entry_write(struct ppe_device *ppe_dev, const struct l0_cfg *c)
+static const struct l0_port0_cfg l0_port0[] = {
+	{   0, 0, 0, 0, 0 }, {   4, 0, 0, 0, 0 },
+	{   8, 0, 0, 0, 0 }, { 256, 0, 0, 0, 0 },
+	{ 260, 0, 0, 0, 0 },
+	{   1, 1, 1, 1, 1 }, {   5, 1, 1, 1, 1 },
+	{   9, 1, 1, 1, 1 }, { 257, 1, 1, 1, 1 },
+	{ 261, 1, 1, 1, 1 },
+	{   2, 2, 2, 2, 2 }, {   6, 2, 2, 2, 2 },
+	{  10, 2, 2, 2, 2 }, { 258, 2, 2, 2, 2 },
+	{ 262, 2, 2, 2, 2 },
+	{   3, 3, 3, 3, 3 }, {   7, 3, 3, 3, 3 },
+	{  11, 3, 3, 3, 3 }, { 259, 3, 3, 3, 3 },
+	{ 263, 3, 3, 3, 3 },
+};
+
+static void ppe_l0_entry_write(struct ppe_device *ppe_dev,
+			       const struct l0_cfg *c)
 {
 	u32 sp_idx;
 
@@ -600,7 +638,6 @@ static void ppe_l0_entry_write(struct ppe_device *ppe_dev, const struct l0_cfg *
 
 struct port_l0_params {
 	u16 ucast_base;
-	u8 ucast_count;
 	u16 mcast_base;
 	u8 mcast_count;
 	u8 sp_base;
@@ -609,21 +646,32 @@ struct port_l0_params {
 };
 
 static const struct port_l0_params port_l0[] = {
-	{ 144, 16, 272, 4, 36,  48, 1 },
-	{ 160, 16, 276, 4, 40,  64, 2 },
-	{ 176, 16, 280, 4, 44,  80, 3 },
-	{ 192, 16, 284, 4, 48,  96, 4 },
-	{ 208, 16, 288, 4, 52, 112, 5 },
-	{ 224, 16, 292, 4, 56, 128, 6 },
-	{ 240, 16, 296, 1, 60, 144, 7 },
+	{ 144, 272, 4, 36,  48, 1 },
+	{ 160, 276, 4, 40,  64, 2 },
+	{ 176, 280, 4, 44,  80, 3 },
+	{ 192, 284, 4, 48,  96, 4 },
+	{ 208, 288, 4, 52, 112, 5 },
+	{ 224, 292, 4, 56, 128, 6 },
+	{ 240, 296, 1, 60, 144, 7 },
 };
 
 static void ppe_config_scheduler_l0(struct ppe_device *ppe_dev)
 {
 	int i, j;
 
-	for (i = 0; i < ARRAY_SIZE(l0_port0); i++)
-		ppe_l0_entry_write(ppe_dev, &l0_port0[i]);
+	for (i = 0; i < ARRAY_SIZE(l0_port0); i++) {
+		struct l0_cfg c = {
+			.queue = l0_port0[i].queue,
+			.port = QCA_PPE_CPU_PORT,
+			.sp = 0,
+			.cpri = l0_port0[i].cpri,
+			.cdrr = l0_port0[i].cdrr,
+			.epri = l0_port0[i].epri,
+			.edrr = l0_port0[i].edrr,
+		};
+
+		ppe_l0_entry_write(ppe_dev, &c);
+	}
 
 	for (i = 0; i < ppe_dev->num_rx_groups; i++) {
 		struct l0_cfg c = {
@@ -639,11 +687,12 @@ static void ppe_config_scheduler_l0(struct ppe_device *ppe_dev)
 
 	for (i = 0; i < ARRAY_SIZE(port_l0); i++) {
 		const struct port_l0_params *p = &port_l0[i];
+		u8 counts[] = { PPE_PORT_UCAST_QUEUES, p->mcast_count };
 		u16 bases[] = { p->ucast_base, p->mcast_base };
-		u8 counts[] = { p->ucast_count, p->mcast_count };
 		int k;
 
-		/* Multicast queues take the port's top unicast slots, not
+		/*
+		 * Multicast queues take the port's top unicast slots, not
 		 * 0..mcast_count-1: sharing a slot puts two queues on one DRR
 		 * node, whose credit rotation can latch and freeze both until
 		 * the node is rebuilt. The top slots idle unless skb->priority
@@ -652,11 +701,13 @@ static void ppe_config_scheduler_l0(struct ppe_device *ppe_dev)
 		 */
 		for (k = 0; k < 2; k++) {
 			for (j = 0; j < counts[k]; j++) {
-				int slot = k ? p->ucast_count - counts[k] + j : j;
+				int slot = k ? PPE_PORT_UCAST_QUEUES -
+					       counts[k] + j : j;
 				struct l0_cfg c = {
 					.queue = bases[k] + j,
 					.port = p->port,
-					.sp = p->sp_base + slot / PPE_MAX_SP_PRI,
+					.sp = p->sp_base +
+					      slot / PPE_MAX_SP_PRI,
 					.cpri = slot % PPE_MAX_SP_PRI,
 					.cdrr = p->cdrr_base + slot,
 					.epri = slot % PPE_MAX_SP_PRI,
@@ -669,7 +720,8 @@ static void ppe_config_scheduler_l0(struct ppe_device *ppe_dev)
 	}
 }
 
-/* Which PPE queues belong to an EDMA RX ring. The PPE keeps one row per ring:
+/*
+ * Which PPE queues belong to an EDMA RX ring. The PPE keeps one row per ring:
  * a bitmap with one bit per queue, 300 bits in ten words.
  */
 struct ring_queues {
@@ -678,7 +730,8 @@ struct ring_queues {
 	u8 num_queues;
 };
 
-/* Rings 0 to 3 as qca-ssdk sets them up on IPQ807x (ssdk_hppe.c, "queue--edma
+/*
+ * Rings 0 to 3 as qca-ssdk sets them up on IPQ807x (ssdk_hppe.c, "queue--edma
  * ring mapping"). The host does not use these rings.
  */
 static const struct ring_queues hppe_ring_queues[] = {
@@ -688,7 +741,8 @@ static const struct ring_queues hppe_ring_queues[] = {
 	{ 2, 128, 16 },
 };
 
-/* Write one row of the ring-to-queue table. The ten words go out in one
+/*
+ * Write one row of the ring-to-queue table. The ten words go out in one
  * piece, word 0 first: the hardware takes a row only when its last word is
  * written, and a word written on its own afterwards is lost. qca_ppe wrote
  * word 4 of ring 2's row on its own, after the row, so that row stayed empty.
@@ -715,7 +769,8 @@ static void ppe_config_ring_map(struct ppe_device *ppe_dev)
 				       hppe_ring_queues[i].first_queue,
 				       hppe_ring_queues[i].num_queues);
 
-	/* The host's RX rings, the highest numbered ones, take one of the
+	/*
+	 * The host's RX rings, the highest numbered ones, take one of the
 	 * host's queues each; the last one also takes the queues that are
 	 * left over in the host's entry of the EDMA queue to ring table. The
 	 * same mapping edma_qid2rid_write_host() writes there. qca-ssdk does
@@ -733,7 +788,8 @@ static void ppe_config_ring_map(struct ppe_device *ppe_dev)
 	}
 }
 
-/* A packet's priority can come from several places. Tell every port which
+/*
+ * A packet's priority can come from several places. Tell every port which
  * place wins: flow 4, preheader 3, ACL 2, DSCP 1, PCP 0, all in group 0, the
  * values qca-ssdk uses (ssdk_hppe.c, "qos precedence").
  *
@@ -745,8 +801,8 @@ static void ppe_config_ring_map(struct ppe_device *ppe_dev)
  */
 static void ppe_config_qos(struct ppe_device *ppe_dev)
 {
-	int i;
 	u32 qos_bits;
+	int i;
 
 	qos_bits = FIELD_PREP(PPE_PORT_QOS_PREHEADER_PREC, 3) |
 		   FIELD_PREP(PPE_PORT_QOS_DSCP_PREC, 1) |
@@ -755,7 +811,8 @@ static void ppe_config_qos(struct ppe_device *ppe_dev)
 
 	for (i = 0; i < PPE_NUM_PORTS; i++)
 		regmap_update_bits(ppe_dev->regmap, PPE_PORT_QOS_CTRL(i),
-				   PPE_PORT_QOS_PCP_GRP | PPE_PORT_QOS_DSCP_GRP |
+				   PPE_PORT_QOS_PCP_GRP |
+				   PPE_PORT_QOS_DSCP_GRP |
 				   PPE_PORT_QOS_FLOW_GRP |
 				   PPE_PORT_QOS_PREHEADER_PREC |
 				   PPE_PORT_QOS_PCP_PREC |
@@ -765,7 +822,8 @@ static void ppe_config_qos(struct ppe_device *ppe_dev)
 				   qos_bits);
 }
 
-/* How the PPE works out the hash that picks one of the host's queues for a
+/*
+ * How the PPE works out the hash that picks one of the host's queues for a
  * packet: from the addresses, the protocol and the ports, so that a flow
  * stays in one queue. The values are the ones the IPQ9574 driver uses;
  * qca-ssdk does not write these registers on this SoC.
@@ -775,7 +833,8 @@ static void ppe_config_rss_hash(struct ppe_device *ppe_dev)
 	static const u16 fins[PPE_RSS_HASH_FIN_ENTRIES] = {
 		0x205, 0x264, 0x227, 0x245, 0x201
 	};
-	/* Source address, destination address, protocol, destination port,
+	/*
+	 * Source address, destination address, protocol, destination port,
 	 * source port; an IPv6 address takes four entries.
 	 */
 	static const u8 mix_ipv4[PPE_RSS_HASH_MIX_IPV4_ENTRIES] = {
@@ -823,15 +882,16 @@ static void ppe_config_ctrl_pkt(struct ppe_device *ppe_dev)
 	regmap_write(ppe_dev->regmap, PPE_APP_CTRL(0) + 8, 0x000093fc);
 }
 
-/* Per-port defaults for every PPE port, the CPU port 0 and port 7 included.
- * Learning stays off: every frame goes to the CPU in this stage.
+/*
+ * Per-port defaults for every PPE port, the CPU port 0 and port 7 included.
+ * Learning stays off: every frame goes to the CPU.
  */
 static void ppe_config_ports(struct ppe_device *ppe_dev)
 {
 	const struct ppe_soc_data *soc = ppe_dev->soc;
-	u32 frame_size;
 	u32 port_mask = BIT(soc->num_ports) - 1;
 	u32 row[PPE_MRU_MTU_CTRL_WORDS];
+	u32 frame_size;
 	u32 val;
 	int i;
 
@@ -844,7 +904,8 @@ static void ppe_config_ports(struct ppe_device *ppe_dev)
 		regmap_write(ppe_dev->regmap, PPE_CST_STATE(i),
 			     PPE_STP_FORWARDING);
 
-		/* Frame size limits and the PPE-side RX and TX counters share
+		/*
+		 * Frame size limits and the PPE-side RX and TX counters share
 		 * one table entry of two words. The entry is read, changed
 		 * and written back as a whole, word 0 first: the hardware
 		 * takes an entry only when its last word is written, and a
@@ -855,7 +916,8 @@ static void ppe_config_ports(struct ppe_device *ppe_dev)
 		regmap_bulk_read(ppe_dev->regmap,
 				 PPE_MRU_MTU_CTRL(i, soc->mru_mtu_ctrl_stride),
 				 row, ARRAY_SIZE(row));
-		/* The CPU port takes frames of any port, whatever MTU that
+		/*
+		 * The CPU port takes frames of any port, whatever MTU that
 		 * port is given later.
 		 */
 		if (i == QCA_PPE_CPU_PORT)
@@ -898,8 +960,10 @@ static void ppe_config_ports(struct ppe_device *ppe_dev)
 		regmap_update_bits(ppe_dev->regmap, PPE_PORT_EG_VLAN(i),
 				   PPE_PORT_EG_VLAN_CTAG_MODE |
 				   PPE_PORT_EG_VLAN_STAG_MODE,
-				   FIELD_PREP(PPE_PORT_EG_VLAN_CTAG_MODE, eg_mode) |
-				   FIELD_PREP(PPE_PORT_EG_VLAN_STAG_MODE, eg_mode));
+				   FIELD_PREP(PPE_PORT_EG_VLAN_CTAG_MODE,
+					      eg_mode) |
+				   FIELD_PREP(PPE_PORT_EG_VLAN_STAG_MODE,
+					      eg_mode));
 	}
 
 	for (i = 0; i < PPE_VSI_MAX; i++)
@@ -910,7 +974,8 @@ static void ppe_config_ports(struct ppe_device *ppe_dev)
 			   PPE_EG_L2_EDIT_EN, PPE_EG_L2_EDIT_EN);
 }
 
-/* Keep the ports apart: every port gets a broadcast domain (VSI) of its own
+/*
+ * Keep the ports apart: every port gets a broadcast domain (VSI) of its own
  * whose only other member is the CPU port, unknown unicast, multicast and
  * broadcast go to the CPU only, and nothing is learned. Port N uses VSI N.
  */
@@ -938,15 +1003,19 @@ static void ppe_config_isolation(struct ppe_device *ppe_dev)
 		u32 val[3];
 
 		regmap_read(ppe_dev->regmap, PPE_L3_VP_PORT_TBL(i), &val[0]);
-		regmap_read(ppe_dev->regmap, PPE_L3_VP_PORT_TBL(i) + 4, &val[1]);
-		regmap_read(ppe_dev->regmap, PPE_L3_VP_PORT_TBL(i) + 8, &val[2]);
+		regmap_read(ppe_dev->regmap, PPE_L3_VP_PORT_TBL(i) + 4,
+			    &val[1]);
+		regmap_read(ppe_dev->regmap, PPE_L3_VP_PORT_TBL(i) + 8,
+			    &val[2]);
 
 		val[1] &= ~(PPE_L3_VP_VSI_VALID | PPE_L3_VP_VSI);
 		val[1] |= PPE_L3_VP_VSI_VALID | FIELD_PREP(PPE_L3_VP_VSI, i);
 
 		regmap_write(ppe_dev->regmap, PPE_L3_VP_PORT_TBL(i), val[0]);
-		regmap_write(ppe_dev->regmap, PPE_L3_VP_PORT_TBL(i) + 4, val[1]);
-		regmap_write(ppe_dev->regmap, PPE_L3_VP_PORT_TBL(i) + 8, val[2]);
+		regmap_write(ppe_dev->regmap, PPE_L3_VP_PORT_TBL(i) + 4,
+			     val[1]);
+		regmap_write(ppe_dev->regmap, PPE_L3_VP_PORT_TBL(i) + 8,
+			     val[2]);
 	}
 }
 
@@ -972,7 +1041,8 @@ static void ppe_fdb_flush(struct ppe_device *ppe_dev)
 		     FIELD_PREP(PPE_FDB_OP_TYPE, PPE_FDB_OP_FLUSH));
 
 	if (ppe_fdb_op_wait(ppe_dev, PPE_FDB_OP_RSLT, 0))
-		dev_warn(ppe_dev->dev, "flushing the address table timed out\n");
+		dev_warn(ppe_dev->dev,
+			 "flushing the address table timed out\n");
 }
 
 /* Boot-time PPE configuration. The order is the order qca_ppe used. */
@@ -995,7 +1065,8 @@ void ppe_hw_config(struct ppe_device *ppe_dev)
 		if (ppe_dev->ports[i])
 			ppe_port_mac_init(ppe_dev->ports[i]);
 
-	/* No internal loopback port on IPQ807x. qca_ppe wrote the loopback
+	/*
+	 * No internal loopback port on IPQ807x. qca_ppe wrote the loopback
 	 * enable and rate registers of "port 7" at this point and opened that
 	 * port's bridge TX gate. qca-ssdk does this only on IPQ60xx, whose
 	 * loopback port is port 6, and defines the two registers only for

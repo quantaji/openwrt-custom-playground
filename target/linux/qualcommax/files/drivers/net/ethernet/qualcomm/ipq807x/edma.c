@@ -13,21 +13,41 @@
  * been brought up only the host's rings are switched on or off.
  */
 
+#include <linux/array_size.h>
+#include <linux/bits.h>
 #include <linux/clk.h>
+#include <linux/compiler.h>
+#include <linux/container_of.h>
 #include <linux/delay.h>
+#include <linux/dev_printk.h>
+#include <linux/device.h>
 #include <linux/dma-mapping.h>
+#include <linux/err.h>
+#include <linux/errno.h>
+#include <linux/if_ether.h>
 #include <linux/if_vlan.h>
 #include <linux/interrupt.h>
+#include <linux/mm.h>
 #include <linux/netdevice.h>
 #include <linux/of.h>
 #include <linux/of_irq.h>
+#include <linux/regmap.h>
 #include <linux/reset.h>
+#include <linux/skbuff.h>
+#include <linux/spinlock.h>
+#include <linux/sprintf.h>
+#include <linux/string.h>
+#include <linux/types.h>
+#include <linux/workqueue.h>
+#include <net/devlink.h>
 #include <net/page_pool/helpers.h>
 
-#include "ppe.h"
+#include "edma.h"
 #include "edma_regs.h"
+#include "ppe.h"
 
-/* Bring the whole EDMA to a known state: reset it, mask every ring
+/*
+ * Bring the whole EDMA to a known state: reset it, mask every ring
  * interrupt, switch every ring and the block itself off, and write the two
  * settings that are not a ring's. This is the one place that touches rings
  * the host does not use. Nothing else runs in the EDMA when the driver
@@ -89,13 +109,14 @@ static void edma_hw_init_global(struct ppe_device *ppe_dev)
 				EDMA_AXIW_MAX_WR_SIZE_EN);
 }
 
-/* Mask the interrupts of the host's rings and switch the host's rings off.
+/*
+ * Mask the interrupts of the host's rings and switch the host's rings off.
  * No other ring is touched and the EDMA itself stays on.
  */
 static void edma_host_rings_stop(struct ppe_device *ppe_dev)
 {
-	struct edma *edma = &ppe_dev->edma;
 	struct regmap *regmap = ppe_dev->regmap;
+	struct edma *edma = &ppe_dev->edma;
 	struct edma_ring *ring;
 	int i, q;
 
@@ -125,8 +146,8 @@ static void edma_host_rings_stop(struct ppe_device *ppe_dev)
 
 static void edma_host_rings_start(struct ppe_device *ppe_dev)
 {
-	struct edma *edma = &ppe_dev->edma;
 	struct regmap *regmap = ppe_dev->regmap;
+	struct edma *edma = &ppe_dev->edma;
 	struct edma_ring *ring;
 	int i;
 
@@ -139,7 +160,8 @@ static void edma_host_rings_start(struct ppe_device *ppe_dev)
 				EDMA_RXFILL_RING_EN);
 	}
 
-	/* A TX ring is put into the flow control group that has the number
+	/*
+	 * A TX ring is put into the flow control group that has the number
 	 * of its port. The buffer manager counts what the host sends through
 	 * a ring on its CPU side port of the same number, and when that port
 	 * is full the hardware stops taking packets from the rings of that
@@ -160,24 +182,26 @@ static void edma_host_rings_start(struct ppe_device *ppe_dev)
 	}
 }
 
-/* Tell the hardware which fill ring each of the host's RX rings takes its
+/*
+ * Tell the hardware which fill ring each of the host's RX rings takes its
  * buffers from and which completion ring each of the host's TX rings reports
  * to. Only the fields of the host's rings are changed: the registers also
  * hold the fields of rings that are not the host's.
  */
 static void edma_ring_maps_write(struct ppe_device *ppe_dev)
 {
-	struct edma *edma = &ppe_dev->edma;
 	struct regmap *regmap = ppe_dev->regmap;
+	struct edma *edma = &ppe_dev->edma;
 	struct edma_ring *ring;
 	int i, shift;
 
 	for (i = 0; i < edma->num_rx; i++) {
 		ring = &edma->rxdesc[i];
-		shift = (ring->id % EDMA_RING_MAP_PER_REG) * EDMA_RING_MAP_BITS;
+		shift = (ring->id % EDMA_RING_MAP_PER_REG) *
+			EDMA_RING_MAP_BITS;
 		regmap_update_bits(regmap, EDMA_BASE_OFFSET +
 				   EDMA_REG_RXDESC2FILL_MAP(ring->id /
-							    EDMA_RING_MAP_PER_REG),
+						EDMA_RING_MAP_PER_REG),
 				   EDMA_RING_MAP_MASK << shift,
 				   ring->fill->id << shift);
 	}
@@ -187,17 +211,19 @@ static void edma_ring_maps_write(struct ppe_device *ppe_dev)
 		if (!ring->desc)
 			continue;
 
-		shift = (ring->id % EDMA_RING_MAP_PER_REG) * EDMA_RING_MAP_BITS;
+		shift = (ring->id % EDMA_RING_MAP_PER_REG) *
+			EDMA_RING_MAP_BITS;
 		regmap_update_bits(regmap, EDMA_BASE_OFFSET +
 				   EDMA_REG_TXDESC2CMPL_MAP(ring->id /
-							    EDMA_RING_MAP_PER_REG),
+						EDMA_RING_MAP_PER_REG),
 				   EDMA_RING_MAP_MASK << shift,
-				   edma->txcmpl[ppe_dev->ports[ring->port]->tx_cmpl_base +
-						ring->queue].id << shift);
+			edma->txcmpl[ppe_dev->ports[ring->port]->tx_cmpl_base +
+				     ring->queue].id << shift);
 	}
 }
 
-/* The entry of the queue to ring table that holds the host's PPE queues:
+/*
+ * The entry of the queue to ring table that holds the host's PPE queues:
  * queue n of them goes to the host's RX ring n, the ones left over to the
  * last RX ring. The entry is the host's alone and is written as a whole, so
  * this can be called again at any time, which a firmware that rewrites the
@@ -222,7 +248,8 @@ void edma_qid2rid_write_host(struct ppe_device *ppe_dev)
 		     val);
 }
 
-/* Every other entry of the queue to ring table. Nothing has written them
+/*
+ * Every other entry of the queue to ring table. Nothing has written them
  * when the driver loads, they hold whatever the memory held, and a frame
  * that is due for a ring whose fill ring holds no buffer stops every RX
  * ring. They all point at the host's last RX ring. Not to be done once a
@@ -289,10 +316,12 @@ static const struct {
 
 const char *edma_misc_error_name(int i)
 {
-	return i < ARRAY_SIZE(edma_misc_errors) ? edma_misc_errors[i].what : NULL;
+	return i < ARRAY_SIZE(edma_misc_errors) ? edma_misc_errors[i].what :
+						  NULL;
 }
 
-/* The hardware reports an error. The status stays as it is after being read
+/*
+ * The hardware reports an error. The status stays as it is after being read
  * and the line stays asserted for as long as an error that is set there is
  * unmasked. So the handler masks the errors it found, and only those: the
  * others are still reported. What it found is left to the work, which may
@@ -307,9 +336,11 @@ const char *edma_misc_error_name(int i)
 static irqreturn_t edma_misc_irq(int irq, void *ctx)
 {
 	struct ppe_device *ppe_dev = ctx;
-	struct edma *edma = &ppe_dev->edma;
+	struct edma *edma;
 	u32 raw, stat;
 	int i;
+
+	edma = &ppe_dev->edma;
 
 	regmap_read(ppe_dev->regmap, EDMA_BASE_OFFSET + EDMA_REG_MISC_INT_STAT,
 		    &raw);
@@ -353,7 +384,8 @@ void edma_misc_irq_enable(struct ppe_device *ppe_dev, bool enable)
 	spin_unlock_irqrestore(&edma->misc_lock, flags);
 }
 
-/* The recovery of the health reporter for the hardware's errors: unmask what
+/*
+ * The recovery of the health reporter for the hardware's errors: unmask what
  * the handler masked. An error the hardware still reports would come straight
  * back, so that one stays masked and the recovery has failed.
  */
@@ -377,7 +409,8 @@ int edma_misc_recover(struct ppe_device *ppe_dev)
 	return still ? -EBUSY : 0;
 }
 
-/* A poll found that what the hardware handed back does not match what the
+/*
+ * A poll found that what the hardware handed back does not match what the
  * driver wrote down. The first one that has not been reported yet is kept
  * for the work to report; how many there were is counted by the caller.
  */
@@ -404,42 +437,53 @@ void edma_ring_fault_note(struct ppe_device *ppe_dev, u8 kind, u8 ring,
 		schedule_work(&edma->fault_work);
 }
 
-/* The RX poll found a fill ring without a single buffer, or found that the
- * ring it reported as empty has buffers again.
+/*
+ * The RX poll found a fill ring without a single buffer, or found that a
+ * ring it had found empty has buffers again. This is kept for each ring: the
+ * reporter may only be told that all is well when no ring is empty.
  */
 void edma_fill_empty_note(struct ppe_device *ppe_dev, struct edma_ring *fill,
 			  bool empty)
 {
 	struct edma *edma = &ppe_dev->edma;
+	u8 bit = BIT(fill - edma->rxfill);
+	unsigned long flags;
 
+	spin_lock_irqsave(&edma->misc_lock, flags);
 	if (empty) {
-		if (test_and_set_bit(EDMA_FAULT_FILL_EMPTY, &edma->fault_flags))
-			return;
-		edma->fill_fault_ring = fill->id;
-		set_bit(EDMA_FAULT_FILL_REPORT, &edma->fault_flags);
-		schedule_work(&edma->fault_work);
-	} else if (test_bit(EDMA_FAULT_FILL_EMPTY, &edma->fault_flags) &&
-		   edma->fill_fault_ring == fill->id &&
-		   !test_and_set_bit(EDMA_FAULT_FILL_REFILLED,
-				     &edma->fault_flags)) {
-		schedule_work(&edma->fault_work);
+		edma->fill_empty |= bit;
+		edma->fill_unreported |= bit;
+	} else {
+		edma->fill_empty &= ~bit;
 	}
+	spin_unlock_irqrestore(&edma->misc_lock, flags);
+
+	schedule_work(&edma->fault_work);
 }
 
-/* Reports to the health reporters, which may sleep. Nothing is reported
+/* Long enough for the names of all the errors there are */
+#define EDMA_HW_FAULT_MSG_LEN	256
+
+/*
+ * Reports to the health reporters, which may sleep. Nothing is reported
  * before the devlink instance is registered; what was found until then is
  * reported when it is.
  */
 static void edma_fault_work(struct work_struct *work)
 {
 	struct edma *edma = container_of(work, struct edma, fault_work);
-	struct ppe_device *ppe_dev = container_of(edma, struct ppe_device,
-						  edma);
 	struct edma_ring_fault ring_fault;
+	char msg[EDMA_HW_FAULT_MSG_LEN];
 	struct edma_hw_fault hw_fault;
+	struct ppe_device *ppe_dev;
+	bool fill_healthy = false;
 	bool ring_fault_pending;
+	u8 fill_unreported, ring;
+	const char *sep = ":";
 	unsigned long flags;
-	int i;
+	int i, len;
+
+	ppe_dev = container_of(edma, struct ppe_device, edma);
 
 	if (!READ_ONCE(ppe_dev->health_ready))
 		return;
@@ -451,37 +495,69 @@ static void edma_fault_work(struct work_struct *work)
 	ring_fault_pending = edma->ring_fault_pending;
 	ring_fault = edma->ring_fault;
 	edma->ring_fault_pending = false;
+	fill_unreported = edma->fill_unreported;
+	edma->fill_unreported = 0;
 	spin_unlock_irqrestore(&edma->misc_lock, flags);
 
 	if (hw_fault.bits) {
-		for (i = 0; i < ARRAY_SIZE(edma_misc_errors); i++)
-			if (hw_fault.bits & edma_misc_errors[i].bit)
-				dev_err(ppe_dev->dev, "EDMA: %s\n",
-					edma_misc_errors[i].what);
-		devlink_health_report(ppe_dev->hw_reporter,
-				      "EDMA hardware error", &hw_fault);
+		/* The report names the errors it is about */
+		len = scnprintf(msg, sizeof(msg), "EDMA hardware error");
+		for (i = 0; i < ARRAY_SIZE(edma_misc_errors); i++) {
+			if (!(hw_fault.bits & edma_misc_errors[i].bit))
+				continue;
+
+			dev_err(ppe_dev->dev, "EDMA: %s\n",
+				edma_misc_errors[i].what);
+			len += scnprintf(msg + len, sizeof(msg) - len, "%s %s",
+					 sep, edma_misc_errors[i].what);
+			sep = ",";
+		}
+		devlink_health_report(ppe_dev->hw_reporter, msg, &hw_fault);
 	}
 
 	if (ring_fault_pending)
 		devlink_health_report(ppe_dev->ring_reporter,
-				      ring_fault.kind == EDMA_RING_FAULT_BAD_PAGE ?
+				      ring_fault.kind ==
+				      EDMA_RING_FAULT_BAD_PAGE ?
 				      "RX page is not in the store" :
 				      "TX completion names no packet",
 				      &ring_fault);
 
-	if (test_and_clear_bit(EDMA_FAULT_FILL_REPORT, &edma->fault_flags))
-		devlink_health_report(ppe_dev->rxfill_reporter,
-				      "RX fill ring is empty",
-				      &edma->fill_fault_ring);
+	/*
+	 * Every fill ring that ran empty is reported. The reporter goes back
+	 * to healthy only when none is empty: that one ring has its buffers
+	 * again says nothing about the others.
+	 */
+	for (i = 0; i < edma->num_rx; i++) {
+		if (!(fill_unreported & BIT(i)))
+			continue;
 
-	if (test_and_clear_bit(EDMA_FAULT_FILL_REFILLED, &edma->fault_flags)) {
+		ring = edma->rxfill[i].id;
+		devlink_health_report(ppe_dev->rxfill_reporter,
+				      "RX fill ring is empty", &ring);
+		edma->fill_in_error = true;
+	}
+
+	/*
+	 * The reports above may sleep, and a ring may have run empty in the
+	 * meantime. So whether any is empty is read now, not before them.
+	 * Telling devlink may sleep as well, so it is not done under the lock.
+	 */
+	if (edma->fill_in_error) {
+		spin_lock_irqsave(&edma->misc_lock, flags);
+		fill_healthy = !edma->fill_empty && !edma->fill_unreported;
+		spin_unlock_irqrestore(&edma->misc_lock, flags);
+	}
+
+	if (fill_healthy) {
 		devlink_health_reporter_state_update(ppe_dev->rxfill_reporter,
-						     DEVLINK_HEALTH_REPORTER_STATE_HEALTHY);
-		clear_bit(EDMA_FAULT_FILL_EMPTY, &edma->fault_flags);
+					DEVLINK_HEALTH_REPORTER_STATE_HEALTHY);
+		edma->fill_in_error = false;
 	}
 }
 
-/* One interrupt of one ring: found in the ethernet-dma node under the name
+/*
+ * One interrupt of one ring: found in the ethernet-dma node under the name
  * "<kind>_<ring number>", shown in /proc/interrupts as "edma_<what><index>",
  * the index counting the host's rings of that kind from 0.
  */
@@ -536,7 +612,8 @@ static void edma_irq_free(struct ppe_device *ppe_dev)
 	}
 }
 
-/* The interrupts of the host's rings and the error interrupt. All of them
+/*
+ * The interrupts of the host's rings and the error interrupt. All of them
  * are still masked in the hardware. An RX ring's and its fill ring's lines
  * both wake the RX ring's poll.
  */
@@ -589,12 +666,17 @@ err:
 	return ret;
 }
 
-/* A page holds, front to back: the room Linux wants in front of a packet,
+/*
+ * A page holds, front to back: the room Linux wants in front of a packet,
  * the pre-header, a frame of the default size with two VLAN tags, and the
  * skb's trailer. The hardware is told it may write everything from the
  * pre-header up to the trailer. A longer frame is spread over several pages
  * by the hardware and put together again by the RX poll. Every fill ring has
  * a pool of its own, used by its RX ring's poll only.
+ *
+ * The pages are mapped in both directions: the driver writes into a page
+ * under which number it is noted (edma_rx_fill_slot()) before the hardware
+ * gets it, and the hardware writes the frame.
  */
 static int edma_page_pool_create(struct ppe_device *ppe_dev,
 				 struct edma_ring *fill)
@@ -604,7 +686,7 @@ static int edma_page_pool_create(struct ppe_device *ppe_dev,
 		.pool_size	= EDMA_RX_RING_SIZE,
 		.nid		= NUMA_NO_NODE,
 		.dev		= ppe_dev->dev,
-		.dma_dir	= DMA_FROM_DEVICE,
+		.dma_dir	= DMA_BIDIRECTIONAL,
 		.offset		= NET_SKB_PAD,
 		.flags		= PP_FLAG_DMA_MAP | PP_FLAG_DMA_SYNC_DEV,
 	};
@@ -629,11 +711,11 @@ static int edma_page_pool_create(struct ppe_device *ppe_dev,
 	return 0;
 }
 
-/* Two netdevs that are never registered. One carries the NAPI instances of
- * the RX rings, the other those of the TX completion rings. The RX polls run
- * in threads named napi/edma_rx-<id>; the TX completion polls stay in
- * softirq context, where a completion is dealt with as soon as its interrupt
- * comes.
+/*
+ * Two netdevs that are never registered, only there to hang the polls on:
+ * one carries the NAPI instances of the RX rings, the other those of the TX
+ * completion rings. Every poll runs in softirq context, on the CPU its
+ * ring's interrupt goes to.
  */
 static int edma_napi_setup(struct ppe_device *ppe_dev)
 {
@@ -645,7 +727,6 @@ static int edma_napi_setup(struct ppe_device *ppe_dev)
 		return -ENOMEM;
 	strscpy(edma->rx_napi_dev->name, "edma_rx",
 		sizeof(edma->rx_napi_dev->name));
-	netif_threaded_enable(edma->rx_napi_dev);
 
 	edma->tx_napi_dev = alloc_netdev_dummy(0);
 	if (!edma->tx_napi_dev) {
@@ -691,7 +772,8 @@ static void edma_page_pools_destroy(struct ppe_device *ppe_dev)
 	}
 }
 
-/* Bring the EDMA up to the point where it passes packets. No packet can come
+/*
+ * Bring the EDMA up to the point where it passes packets. No packet can come
  * in yet: every port's MAC is off until the port is opened and has a link.
  *
  * The order matters in four places. The fill rings get their pages before
@@ -703,9 +785,9 @@ static void edma_page_pools_destroy(struct ppe_device *ppe_dev)
  */
 int edma_setup(struct ppe_device *ppe_dev)
 {
-	struct device *dev = ppe_dev->dev;
-	struct edma *edma = &ppe_dev->edma;
 	struct regmap *regmap = ppe_dev->regmap;
+	struct edma *edma = &ppe_dev->edma;
+	struct device *dev = ppe_dev->dev;
 	struct device_node *np;
 	int i, ret;
 
@@ -821,7 +903,8 @@ out_put_node:
 	return ret;
 }
 
-/* The ports' netdevs are no longer registered, so every MAC is off. NAPI
+/*
+ * The ports' netdevs are no longer registered, so every MAC is off. NAPI
  * stops before the rings it looks at go away, the host's rings are switched
  * off in the hardware before their buffers are taken back, and the pools go
  * last. The EDMA itself is left on.

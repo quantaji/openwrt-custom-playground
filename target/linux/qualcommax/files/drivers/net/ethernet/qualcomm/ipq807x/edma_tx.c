@@ -16,15 +16,30 @@
  * on the same two CPUs. The ring handling is carried over from qca_edma.c.
  */
 
-#include <linux/etherdevice.h>
+#include <linux/array_size.h>
+#include <linux/compiler.h>
+#include <linux/container_of.h>
+#include <linux/dev_printk.h>
+#include <linux/dma-mapping.h>
+#include <linux/errno.h>
 #include <linux/interrupt.h>
+#include <linux/minmax.h>
 #include <linux/netdevice.h>
+#include <linux/regmap.h>
 #include <linux/skbuff.h>
+#include <linux/slab.h>
+#include <linux/string.h>
+#include <linux/types.h>
+#include <asm/barrier.h>
+#include <asm/byteorder.h>
 
-#include "ppe.h"
+#include "edma.h"
 #include "edma_regs.h"
+#include "ppe.h"
+#include "ppe_regs.h"
 
-/* This register does not read back what was written to it, so it is only
+/*
+ * This register does not read back what was written to it, so it is only
  * ever written as a whole. @ring is a TX completion ring.
  */
 void edma_tx_irq_set(struct edma_ring *ring, bool enable)
@@ -41,8 +56,10 @@ void edma_tx_irq_set(struct edma_ring *ring, bool enable)
 irqreturn_t edma_tx_irq(int irq, void *ctx)
 {
 	struct edma_ring *ring = ctx;
-	struct ppe_device *ppe_dev = ring->ppe_dev;
+	struct ppe_device *ppe_dev;
 	u32 stat;
+
+	ppe_dev = ring->ppe_dev;
 
 	regmap_read(ppe_dev->regmap,
 		    EDMA_BASE_OFFSET +
@@ -60,7 +77,8 @@ irqreturn_t edma_tx_irq(int irq, void *ctx)
 	return IRQ_HANDLED;
 }
 
-/* The TX ring that TX queue @queue of port @port_id goes into: the port's
+/*
+ * The TX ring that TX queue @queue of port @port_id goes into: the port's
  * own, counted from the first one it was dealt. How many TX rings each port
  * has and where they start is settled in ppe_netdev_alloc_all(); that and
  * this function are all that says how packets are spread over TX rings.
@@ -121,9 +139,8 @@ int edma_tx_rings_alloc(struct ppe_device *ppe_dev)
 			if (ret)
 				goto err;
 
-			ring->skb_store = kcalloc(ring->count,
-						  sizeof(struct sk_buff *),
-						  GFP_KERNEL);
+			ring->skb_store = kzalloc_objs(*ring->skb_store,
+						       ring->count);
 			if (!ring->skb_store) {
 				ret = -ENOMEM;
 				goto err;
@@ -138,7 +155,8 @@ err:
 	return ret;
 }
 
-/* The rings are off in the hardware by now. Packets it never reported as
+/*
+ * The rings are off in the hardware by now. Packets it never reported as
  * sent are still in the stores.
  */
 void edma_tx_rings_free(struct ppe_device *ppe_dev)
@@ -178,8 +196,8 @@ void edma_tx_rings_free(struct ppe_device *ppe_dev)
 void edma_tx_rings_configure(struct ppe_device *ppe_dev)
 {
 	const struct ppe_soc_data *soc = ppe_dev->soc;
-	struct edma *edma = &ppe_dev->edma;
 	struct regmap *regmap = ppe_dev->regmap;
+	struct edma *edma = &ppe_dev->edma;
 	struct edma_ring *ring;
 	u32 cons;
 	int i;
@@ -192,16 +210,15 @@ void edma_tx_rings_configure(struct ppe_device *ppe_dev)
 		regmap_write(regmap,
 			     EDMA_BASE_OFFSET + EDMA_REG_TXDESC_BA(ring->id),
 			     (u32)ring->dma);
-		regmap_write(regmap,
-			     EDMA_BASE_OFFSET + EDMA_REG_TXDESC_RING_SIZE(ring->id),
+		regmap_write(regmap, EDMA_BASE_OFFSET +
+			     EDMA_REG_TXDESC_RING_SIZE(ring->id),
 			     ring->count & EDMA_TXDESC_RING_SIZE_MASK);
 
 		/* Start where the hardware stands */
-		regmap_read(regmap,
-			    EDMA_BASE_OFFSET + EDMA_REG_TXDESC_CONS_IDX(ring->id),
-			    &cons);
-		regmap_write(regmap,
-			     EDMA_BASE_OFFSET + EDMA_REG_TXDESC_PROD_IDX(ring->id),
+		regmap_read(regmap, EDMA_BASE_OFFSET +
+			    EDMA_REG_TXDESC_CONS_IDX(ring->id), &cons);
+		regmap_write(regmap, EDMA_BASE_OFFSET +
+			     EDMA_REG_TXDESC_PROD_IDX(ring->id),
 			     cons & EDMA_TXDESC_CONS_IDX_MASK);
 		ring->prod = cons & EDMA_TXDESC_CONS_IDX_MASK &
 			     (ring->count - 1);
@@ -213,7 +230,8 @@ void edma_tx_rings_configure(struct ppe_device *ppe_dev)
 
 		regmap_write(regmap,
 			     EDMA_BASE_OFFSET +
-			     EDMA_REG_TXCMPL_BA(soc->edma_txcmpl_base, ring->id),
+			     EDMA_REG_TXCMPL_BA(soc->edma_txcmpl_base,
+						ring->id),
 			     (u32)ring->dma);
 		regmap_write(regmap,
 			     EDMA_BASE_OFFSET +
@@ -245,12 +263,13 @@ static u16 edma_tx_ring_free_slots(struct edma_ring *ring)
 	struct regmap *regmap = ring->ppe_dev->regmap;
 	u32 prod, cons;
 
-	regmap_read(regmap,
-		    EDMA_BASE_OFFSET + EDMA_REG_TXDESC_PROD_IDX(ring->id), &prod);
-	regmap_read(regmap,
-		    EDMA_BASE_OFFSET + EDMA_REG_TXDESC_CONS_IDX(ring->id), &cons);
+	regmap_read(regmap, EDMA_BASE_OFFSET +
+		    EDMA_REG_TXDESC_PROD_IDX(ring->id), &prod);
+	regmap_read(regmap, EDMA_BASE_OFFSET +
+		    EDMA_REG_TXDESC_CONS_IDX(ring->id), &cons);
 
-	/* A slot the hardware is done with still holds its packet until the
+	/*
+	 * A slot the hardware is done with still holds its packet until the
 	 * completion of that packet has been dealt with. While the slot the
 	 * next packet goes into is taken the ring has no room, whatever the
 	 * positions of the hardware say: edma_xmit() turns the packet away.
@@ -261,7 +280,8 @@ static u16 edma_tx_ring_free_slots(struct edma_ring *ring)
 	return (cons - prod - 1) & (ring->count - 1);
 }
 
-/* Stop a port's TX queue because its TX ring is full or nearly so. The
+/*
+ * Stop a port's TX queue because its TX ring is full or nearly so. The
  * completion poll runs at the same time and wakes the queue, so look again
  * afterwards: it may have made room just before the queue was stopped.
  */
@@ -270,6 +290,10 @@ static void edma_tx_queue_stop(struct edma_ring *ring, struct ppe_port *port,
 {
 	port->tx_ring_stopped[ring->queue]++;
 	netif_tx_stop_queue(txq);
+	/*
+	 * Pairs with the barrier in edma_tx_clean(): either the completion
+	 * poll sees the queue stopped, or the slots it emptied are seen here.
+	 */
 	smp_mb();
 	if (edma_tx_ring_free_slots(ring) > EDMA_TX_RING_THRESH) {
 		port->tx_ring_rewoken[ring->queue]++;
@@ -277,18 +301,20 @@ static void edma_tx_queue_stop(struct edma_ring *ring, struct ppe_port *port,
 	}
 }
 
-/* Tell the hardware how far a TX ring has been filled. The slots have to be
- * written before the hardware sees them.
+/*
+ * Tell the hardware how far a TX ring has been filled.
  */
 static void edma_tx_ring_kick(struct edma_ring *ring)
 {
+	/* The slots have to be written before the hardware sees them */
 	wmb();
 	regmap_write(ring->ppe_dev->regmap,
 		     EDMA_BASE_OFFSET + EDMA_REG_TXDESC_PROD_IDX(ring->id),
 		     ring->prod);
 }
 
-/* The stack hands packets over in runs and says for each whether more follow;
+/*
+ * The stack hands packets over in runs and says for each whether more follow;
  * the hardware is only told at the end of a run. A packet that is dropped
  * before it gets into the ring may have been the last of its run: tell the
  * hardware about the ones before it. Called under the TX queue's lock, like
@@ -302,7 +328,8 @@ void edma_tx_flush(struct ppe_device *ppe_dev, struct net_device *netdev,
 	edma_tx_ring_kick(edma_tx_ring_get(ppe_dev, port->port_id, queue));
 }
 
-/* Put one packet into the TX ring of its port and TX queue. The packet is
+/*
+ * Put one packet into the TX ring of its port and TX queue. The packet is
  * linear, has room for the pre-header in front and is the driver's alone;
  * ppe_netdev_xmit() saw to that.
  *
@@ -320,36 +347,43 @@ netdev_tx_t edma_xmit(struct ppe_device *ppe_dev, struct net_device *netdev,
 		      struct sk_buff *skb)
 {
 	struct ppe_port *port = netdev_priv(netdev);
-	int queue = skb_get_queue_mapping(skb);
-	struct netdev_queue *txq = netdev_get_tx_queue(netdev, queue);
-	struct edma_ring *ring = edma_tx_ring_get(ppe_dev, port->port_id,
-						  queue);
 	struct regmap *regmap = ppe_dev->regmap;
+	int queue = skb_get_queue_mapping(skb);
 	struct edma_preheader *txph;
+	struct netdev_queue *txq;
 	struct edma_txdesc *desc;
+	struct edma_ring *ring;
 	u16 prod, cons, next;
 	unsigned int len;
-	dma_addr_t dma;
 	bool kick, stop;
+	dma_addr_t dma;
 	u32 val;
+
+	txq = netdev_get_tx_queue(netdev, queue);
+	ring = edma_tx_ring_get(ppe_dev, port->port_id, queue);
 
 	prod = ring->prod;
 	next = (prod + 1) & (ring->count - 1);
 
 	if (((ring->cons - next - 1) & (ring->count - 1)) <
 	    EDMA_TX_RING_THRESH) {
-		regmap_read(regmap,
-			    EDMA_BASE_OFFSET + EDMA_REG_TXDESC_CONS_IDX(ring->id),
-			    &val);
+		regmap_read(regmap, EDMA_BASE_OFFSET +
+			    EDMA_REG_TXDESC_CONS_IDX(ring->id), &val);
 		ring->cons = val & EDMA_TXDESC_CONS_IDX_MASK &
 			     (ring->count - 1);
 	}
 	cons = ring->cons;
 
-	/* The packet is untouched up to here, so the stack may send it
-	 * again as it is. The run it was part of ends here.
+	/*
+	 * No room. edma_xmit() has not touched the packet up to here and
+	 * keeps no pointer to it: the stack takes it back and sends it again.
+	 * The run it was part of ends here.
+	 *
+	 * A slot is this side's to fill only once the completion poll has
+	 * emptied its place in the store: until then the poll still reads
+	 * the slot. Pairs with the smp_store_release() in edma_tx_clean().
 	 */
-	if (next == cons || ring->skb_store[prod]) {
+	if (next == cons || smp_load_acquire(&ring->skb_store[prod])) {
 		edma_tx_ring_kick(ring);
 		edma_tx_queue_stop(ring, port, txq);
 		return NETDEV_TX_BUSY;
@@ -357,7 +391,8 @@ netdev_tx_t edma_xmit(struct ppe_device *ppe_dev, struct net_device *netdev,
 
 	len = skb->len;
 
-	/* Only the ring with the slot and the port are set. Other bits of
+	/*
+	 * Only the ring with the slot and the port are set. Other bits of
 	 * the pre-header make the PPE drop the frame or queue it where
 	 * nothing takes it out again.
 	 */
@@ -390,7 +425,8 @@ netdev_tx_t edma_xmit(struct ppe_device *ppe_dev, struct net_device *netdev,
 
 	port->tx_ring_packets[queue]++;
 
-	/* "Sent" is noted before the hardware can see the packet: once it
+	/*
+	 * "Sent" is noted before the hardware can see the packet: once it
 	 * can, it may report the packet as sent at any moment, and a
 	 * completion must not be accounted before its packet.
 	 */
@@ -398,7 +434,8 @@ netdev_tx_t edma_xmit(struct ppe_device *ppe_dev, struct net_device *netdev,
 	kick = __netdev_tx_sent_queue(txq, len, netdev_xmit_more());
 	stop = ((cons - next - 1) & (ring->count - 1)) < EDMA_TX_RING_THRESH;
 
-	/* A queue is only ever stopped with the hardware told about every
+	/*
+	 * A queue is only ever stopped with the hardware told about every
 	 * packet in the ring: edma_tx_ring_free_slots() goes by the
 	 * hardware's registers.
 	 */
@@ -411,7 +448,8 @@ netdev_tx_t edma_xmit(struct ppe_device *ppe_dev, struct net_device *netdev,
 	return NETDEV_TX_OK;
 }
 
-/* Free the packets the hardware reports as sent in a TX completion ring. At
+/*
+ * Free the packets the hardware reports as sent in a TX completion ring. At
  * most @budget entries are looked at. Each entry carries what the packet's
  * pre-header was given: its TX ring and its slot there.
  */
@@ -419,21 +457,25 @@ static int edma_tx_clean(struct edma_ring *cmpl_ring, int budget)
 {
 	struct ppe_device *ppe_dev = cmpl_ring->ppe_dev;
 	const struct ppe_soc_data *soc = ppe_dev->soc;
-	struct edma *edma = &ppe_dev->edma;
 	struct regmap *regmap = ppe_dev->regmap;
-	int cmpl_idx = cmpl_ring - edma->txcmpl;
-	unsigned int pkts[PPE_NUM_PORTS] = {};
 	unsigned int bytes[PPE_NUM_PORTS] = {};
-	struct netdev_queue *txq;
+	unsigned int pkts[PPE_NUM_PORTS] = {};
+	struct edma *edma = &ppe_dev->edma;
+	u32 val, opaque, ring_id, slot;
 	struct edma_txdesc *txdesc;
+	struct netdev_queue *txq;
 	struct edma_txcmpl *cmpl;
 	struct edma_ring *ring;
 	struct ppe_port *port;
 	struct sk_buff *skb;
-	u32 val, opaque, ring_id, slot;
+	unsigned int len;
 	u16 prod, cons;
+	dma_addr_t dma;
 	int done = 0;
+	int cmpl_idx;
 	int i;
+
+	cmpl_idx = cmpl_ring - edma->txcmpl;
 
 	regmap_read(regmap,
 		    EDMA_BASE_OFFSET +
@@ -469,14 +511,23 @@ static int edma_tx_clean(struct edma_ring *cmpl_ring, int budget)
 					     "TX completion %#010x, which holds no packet\n",
 					     opaque);
 		} else {
-			ring->skb_store[slot] = NULL;
 			txdesc = ring->desc;
-			dma_unmap_single(ppe_dev->dev,
-					 le32_to_cpu(txdesc[slot].buffer_addr),
-					 skb->len, DMA_TO_DEVICE);
+			dma = le32_to_cpu(txdesc[slot].buffer_addr);
+			len = skb->len;
+			/*
+			 * What unmapping needs is out of the slot. Emptying
+			 * its place in the store hands the slot back to
+			 * edma_xmit(), which may put the next packet into it
+			 * on another CPU at once. Pairs with the
+			 * smp_load_acquire() there.
+			 */
+			smp_store_release(&ring->skb_store[slot], NULL);
+
+			dma_unmap_single(ppe_dev->dev, dma, len,
+					 DMA_TO_DEVICE);
 			port = netdev_priv(skb->dev);
 			pkts[port->port_id]++;
-			bytes[port->port_id] += skb->len - EDMA_PREHDR_SIZE;
+			bytes[port->port_id] += len - EDMA_PREHDR_SIZE;
 			napi_consume_skb(skb, budget);
 		}
 
@@ -497,7 +548,8 @@ static int edma_tx_clean(struct edma_ring *cmpl_ring, int budget)
 					      cmpl_ring->id),
 		     cons);
 
-	/* This completion ring reports for one TX ring of every port that
+	/*
+	 * This completion ring reports for one TX ring of every port that
 	 * uses it. What this round completed for a port is
 	 * reported to the stack in one go: the byte queue limits size the
 	 * queue by how much one round completes, so a report per packet
@@ -528,7 +580,8 @@ static int edma_tx_clean(struct edma_ring *cmpl_ring, int budget)
 		if (pkts[i])
 			netdev_tx_completed_queue(txq, pkts[i], bytes[i]);
 
-		if (!netif_tx_queue_stopped(txq) || !netif_running(port->netdev))
+		if (!netif_tx_queue_stopped(txq) ||
+		    !netif_running(port->netdev))
 			continue;
 
 		ring = edma_tx_ring_get(ppe_dev, i, q);

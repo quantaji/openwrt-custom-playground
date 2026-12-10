@@ -10,9 +10,7 @@
 #include <linux/bitfield.h>
 #include <linux/bits.h>
 
-#define QCA_PPE_MAX_PORTS	8
 #define QCA_PPE_CPU_PORT	0
-#define QCA_PPE_MAX_BRIDGES	8
 
 /* --- Global --- */
 #define PPE_PORT_MUX_CTRL		0x10
@@ -40,17 +38,12 @@
 #define   PPE_MAC_ENABLE_RX_FLOW_EN	BIT(5)
 #define   PPE_MAC_ENABLE_TX_FLOW_EN	BIT(6)
 
-#define PPE_LPBK_ENABLE(gmac)		(PPE_MAC_CSR_BASE + (gmac) * 0x200)
-#define   PPE_LPBK_EN			BIT(0)
-#define   PPE_LPBK_CRC_STRIP_EN	BIT(3)
-
-#define PPE_GMAC_SPEED(gmac)		(PPE_MAC_CSR_BASE + (gmac) * 0x200 + 0x4)
+#define PPE_GMAC_SPEED(gmac) \
+	(PPE_MAC_CSR_BASE + (gmac) * 0x200 + 0x4)
 #define   PPE_GMAC_SPEED_MASK		GENMASK(1, 0)
 
-#define PPE_LPBK_PPS_CTRL(gmac)	(PPE_MAC_CSR_BASE + (gmac) * 0x200 + 0x0c)
-#define   PPE_LPBK_PPS_THRESHOLD	GENMASK(8, 0)
-
-#define PPE_GMAC_CTRL2(gmac)		(PPE_MAC_CSR_BASE + (gmac) * 0x200 + 0x18)
+#define PPE_GMAC_CTRL2(gmac) \
+	(PPE_MAC_CSR_BASE + (gmac) * 0x200 + 0x18)
 #define   PPE_GMAC_CTRL2_MAXFR		GENMASK(21, 8)
 #define   PPE_GMAC_CTRL2_CRS_SEL	BIT(6)
 #define   PPE_GMAC_CTRL2_TX_THD	GENMASK(27, 24)
@@ -58,11 +51,11 @@
 #define PPE_GMAC_DBG_CTRL(gmac)	(PPE_MAC_CSR_BASE + (gmac) * 0x200 + 0x1c)
 #define   PPE_GMAC_DBG_CTRL_HIHG_IPG	GENMASK(15, 8)
 
-#define PPE_GMAC_JUMBO_SIZE(gmac)	(PPE_MAC_CSR_BASE + (gmac) * 0x200 + 0x30)
+#define PPE_GMAC_JUMBO_SIZE(gmac) \
+	(PPE_MAC_CSR_BASE + (gmac) * 0x200 + 0x30)
 
 #define PPE_GMAC_MIB_CTRL(gmac)	(PPE_MAC_CSR_BASE + (gmac) * 0x200 + 0x34)
 #define   PPE_MIB_EN			BIT(0)
-#define   PPE_MIB_RD_CLR		BIT(2)
 
 #define PPE_GMAC_MIB(gmac, off)	(PPE_MAC_CSR_BASE + (gmac) * 0x200 + (off))
 #define   PPE_MIB_RXBROAD		0x40
@@ -83,9 +76,7 @@
 #define   PPE_MIB_RXPKT1519TOX		0x7c
 #define   PPE_MIB_RXTOOLONG		0x80
 #define   PPE_MIB_RXGOODBYTE_L		0x84
-#define   PPE_MIB_RXGOODBYTE_H		0x88
 #define   PPE_MIB_RXBADBYTE_L		0x8c
-#define   PPE_MIB_RXBADBYTE_H		0x90
 #define   PPE_MIB_RXUNI		0x94
 #define   PPE_MIB_TXBROAD		0xa0
 #define   PPE_MIB_TXPAUSE		0xa4
@@ -99,7 +90,6 @@
 #define   PPE_MIB_TXPKT1024TO1518	0xc4
 #define   PPE_MIB_TXPKT1519TOX		0xc8
 #define   PPE_MIB_TXBYTE_L		0xcc
-#define   PPE_MIB_TXBYTE_H		0xd0
 #define   PPE_MIB_TXCOLLISIONS		0xd4
 #define   PPE_MIB_TXABORTCOL		0xd8
 #define   PPE_MIB_TXMULTICOL		0xdc
@@ -112,23 +102,30 @@
 /* --- XGMAC (base 0x003000) --- */
 #define PPE_MAC_XGMAC_CSR_BASE		0x003000
 
-/* MMC block: transmit counters from 0x800, receive from 0x900. Which offset
+/*
+ * MMC block: transmit counters from 0x800, receive from 0x900. Which offset
  * answers for which GMAC counter is in the MIB table in qca_ppe_main.c.
  */
 #define PPE_XGMAC_MIB(xgmac, off)	(PPE_MAC_XGMAC_CSR_BASE + \
 					 (xgmac) * 0x4000 + (off))
 
-#define PPE_XGMAC_TX_CONF(xgmac)	(PPE_MAC_XGMAC_CSR_BASE + (xgmac) * 0x4000)
+#define PPE_XGMAC_TX_CONF(xgmac) \
+	(PPE_MAC_XGMAC_CSR_BASE + (xgmac) * 0x4000)
 #define   PPE_XGMAC_TX_ENABLE		BIT(0)
 #define   PPE_XGMAC_JABBER_DISABLE	BIT(16) /* Called JD */
 #define   PPE_XGMAC_SPEED_SELECT	GENMASK(30, 29)
-#define     PPE_XGMAC_SPEED_SELECT_10000 FIELD_PREP_CONST(PPE_XGMAC_SPEED_SELECT, 0x0)
-#define     PPE_XGMAC_SPEED_SELECT_5000	FIELD_PREP_CONST(PPE_XGMAC_SPEED_SELECT, 0x1)
-#define     PPE_XGMAC_SPEED_SELECT_2500	FIELD_PREP_CONST(PPE_XGMAC_SPEED_SELECT, 0x2)
-#define     PPE_XGMAC_SPEED_SELECT_1000	FIELD_PREP_CONST(PPE_XGMAC_SPEED_SELECT, 0x3)
+#define     PPE_XGMAC_SPEED_SELECT_10000 \
+	FIELD_PREP_CONST(PPE_XGMAC_SPEED_SELECT, 0x0)
+#define     PPE_XGMAC_SPEED_SELECT_5000 \
+	FIELD_PREP_CONST(PPE_XGMAC_SPEED_SELECT, 0x1)
+#define     PPE_XGMAC_SPEED_SELECT_2500 \
+	FIELD_PREP_CONST(PPE_XGMAC_SPEED_SELECT, 0x2)
+#define     PPE_XGMAC_SPEED_SELECT_1000 \
+	FIELD_PREP_CONST(PPE_XGMAC_SPEED_SELECT, 0x3)
 #define   PPE_XGMAC_USXGMII_SELECT	BIT(31)
 
-#define PPE_XGMAC_RX_CONF(xgmac)	(PPE_MAC_XGMAC_CSR_BASE + (xgmac) * 0x4000 + 0x4)
+#define PPE_XGMAC_RX_CONF(xgmac) \
+	(PPE_MAC_XGMAC_CSR_BASE + (xgmac) * 0x4000 + 0x4)
 #define   PPE_XGMAC_RX_ENABLE		BIT(0)
 #define   PPE_XGMAC_AUTO_CRC_STRIP	BIT(1) /* Called ACS */
 #define   PPE_XGMAC_CRC_STRIP_TYPE	BIT(2) /* Called CST */
@@ -137,20 +134,24 @@
 #define   PPE_XGMAC_LOOPBACK		BIT(10) /* Called LM */
 #define   PPE_XGMAC_GIANT_SIZE_LIMIT	GENMASK(29, 16) /* Called GPSL */
 
-#define PPE_XGMAC_PACKET_FILTER(xgmac)	(PPE_MAC_XGMAC_CSR_BASE + (xgmac) * 0x4000 + 0x8)
+#define PPE_XGMAC_PACKET_FILTER(xgmac) \
+	(PPE_MAC_XGMAC_CSR_BASE + (xgmac) * 0x4000 + 0x8)
 #define   PPE_XGMAC_PROMISCUOUS		BIT(0) /* Called PR */
 #define   PPE_XGMAC_PASS_CONTROL_FRAME	GENMASK(7, 6) /* Called PCF */
 #define   PPE_XGMAC_RATE_ADAPTATION	BIT(31) /* Called RA */
 
-#define PPE_XGMAC_WATCHDOG_TIMEOUT(xgmac) (PPE_MAC_XGMAC_CSR_BASE + (xgmac) * 0x4000 + 0xc)
+#define PPE_XGMAC_WATCHDOG_TIMEOUT(xgmac) \
+	(PPE_MAC_XGMAC_CSR_BASE + (xgmac) * 0x4000 + 0xc)
 #define   PPE_XGMAC_WATCHDOG_THRESHOLD	GENMASK(3, 0)
 #define   PPE_XGMAC_WATCHDOG_ENABLE	BIT(8)
 
-#define PPE_XGMAC_TX_FLOW_CTRL(xgmac)	(PPE_MAC_XGMAC_CSR_BASE + (xgmac) * 0x4000 + 0x70)
+#define PPE_XGMAC_TX_FLOW_CTRL(xgmac) \
+	(PPE_MAC_XGMAC_CSR_BASE + (xgmac) * 0x4000 + 0x70)
 #define   PPE_XGMAC_TX_FLOW_ENABLE	BIT(1)
 #define   PPE_XGMAC_PAUSE_TIME		GENMASK(31, 16)
 
-#define PPE_XGMAC_RX_FLOW_CTRL(xgmac)	(PPE_MAC_XGMAC_CSR_BASE + (xgmac) * 0x4000 + 0x90)
+#define PPE_XGMAC_RX_FLOW_CTRL(xgmac) \
+	(PPE_MAC_XGMAC_CSR_BASE + (xgmac) * 0x4000 + 0x90)
 #define   PPE_XGMAC_RX_FLOW_ENABLE	BIT(0)
 
 /* --- PRX (base 0x00b000) --- */
@@ -165,33 +166,6 @@
 #define   PPE_TDM_DIR			BIT(4)
 #define   PPE_TDM_VALID		BIT(5)
 
-/* --- Ingress VLAN (base 0x00f000) --- */
-#define PPE_IVLAN_BASE			0x00f000
-
-#define PPE_PORT_DEF_VID(port)		(PPE_IVLAN_BASE + 0x10 + (port) * 0x4)
-#define   PPE_PORT_DEF_CVID		GENMASK(27, 16)
-#define   PPE_PORT_DEF_CVID_EN		BIT(28)
-
-#define PPE_PORT_VLAN_CFG(port)		(PPE_IVLAN_BASE + 0x50 + (port) * 0x4)
-#define   PPE_VLAN_XLT_MISS_FWD	GENMASK(6, 5)
-
-#define PPE_XLT_RULE_TBL(idx)		(PPE_IVLAN_BASE + 0x2000 + (idx) * 0x10)
-#define   PPE_XLT_VALID			BIT(0)
-#define   PPE_XLT_PORT_BMP		GENMASK(8, 1)
-#define   PPE_XLT_CKEY_FMT_0		BIT(31)
-
-#define PPE_XLT_RULE_W1(idx)		(PPE_IVLAN_BASE + 0x2000 + (idx) * 0x10 + 0x4)
-#define   PPE_XLT_CKEY_FMT_1		GENMASK(1, 0)
-#define   PPE_XLT_CKEY_VID_INCL		BIT(2)
-#define   PPE_XLT_CKEY_VID		GENMASK(14, 3)
-
-#define PPE_XLT_ACTION_TBL(idx)		(PPE_IVLAN_BASE + 0x4000 + (idx) * 0x10)
-#define   PPE_XLT_CVID_CMD		GENMASK(16, 15)
-
-#define PPE_XLT_ACTION_W1(idx)		(PPE_IVLAN_BASE + 0x4000 + (idx) * 0x10 + 0x4)
-#define   PPE_XLT_VSI_CMD		BIT(11)
-#define   PPE_XLT_VSI			GENMASK(16, 12)
-
 /* --- PTX (base 0x020000) --- */
 #define PPE_PTX_BASE			0x020000
 
@@ -205,7 +179,6 @@
 #define PPE_PORT_EG_VLAN(port)		(PPE_PTX_BASE + 0x420 + (port) * 0x4)
 #define   PPE_PORT_EG_VLAN_CTAG_MODE	GENMASK(2, 1)
 #define   PPE_PORT_EG_VLAN_STAG_MODE	GENMASK(4, 3)
-#define   PPE_PORT_EG_VSI_TAG_EN	BIT(5)
 #define   PPE_PORT_EG_VLAN_TX_CNT_EN	BIT(8)
 
 #define PPE_EG_UNTOUCHED		3
@@ -214,35 +187,10 @@
 #define PPE_L2_BASE			0x060000
 
 #define PPE_FDB_OP			(PPE_L2_BASE + 0x8)
-#define PPE_FDB_RD_OP			(PPE_L2_BASE + 0x10)
 #define PPE_FDB_OP_RSLT			(PPE_L2_BASE + 0x20)
-#define PPE_FDB_RD_OP_RSLT		(PPE_L2_BASE + 0x30)
-
-#define PPE_AGE_TIMER			(PPE_L2_BASE + 0x34)
-#define   PPE_AGE_TIMER_MASK		GENMASK(19, 0)
-
-#define PPE_L2_GLOBAL_CONF		(PPE_L2_BASE + 0x38)
-#define   PPE_L2_LRN_EN		BIT(6)
-#define   PPE_L2_AGE_EN		BIT(7)
 
 #define PPE_CST_STATE(port)		(PPE_L2_BASE + 0x100 + (port) * 0x4)
-#define   PPE_STP_DISABLED		0
-#define   PPE_STP_BLOCKING		1
-#define   PPE_STP_LEARNING		2
 #define   PPE_STP_FORWARDING		3
-#define   PPE_STP_STATE_MASK		GENMASK(1, 0)
-
-#define PPE_FDB_RD_RSLT_DATA0		(PPE_L2_BASE + 0x200)
-#define PPE_FDB_RD_RSLT_DATA1		(PPE_L2_BASE + 0x204)
-#define PPE_FDB_RD_RSLT_DATA2		(PPE_L2_BASE + 0x208)
-
-#define PPE_FDB_OP_DATA0		(PPE_L2_BASE + 0x230)
-#define PPE_FDB_OP_DATA1		(PPE_L2_BASE + 0x234)
-#define PPE_FDB_OP_DATA2		(PPE_L2_BASE + 0x238)
-
-#define PPE_FDB_RD_OP_DATA0		(PPE_L2_BASE + 0x260)
-#define PPE_FDB_RD_OP_DATA1		(PPE_L2_BASE + 0x264)
-#define PPE_FDB_RD_OP_DATA2		(PPE_L2_BASE + 0x268)
 
 #define PPE_PORT_BRIDGE_CTRL(port)	(PPE_L2_BASE + 0x300 + (port) * 0x4)
 #define   PPE_BRIDGE_NEW_LRN_EN	BIT(0)
@@ -273,10 +221,9 @@
 #define   PPE_VSI_TBL_UUC		GENMASK(15, 8)
 #define   PPE_VSI_TBL_UMC		GENMASK(23, 16)
 #define   PPE_VSI_TBL_BC		GENMASK(31, 24)
-#define   PPE_VSI_TBL_NEW_ADDR_LRN_EN	BIT(0)
-#define   PPE_VSI_TBL_STA_MOVE_LRN_EN	BIT(3)
 
-#define PPE_MRU_MTU_CTRL(port, stride)	(PPE_L2_BASE + 0x3000 + (port) * (stride))
+#define PPE_MRU_MTU_CTRL(port, stride) \
+	(PPE_L2_BASE + 0x3000 + (port) * (stride))
 #define   PPE_MRU_MTU_CTRL_WORDS	2
 #define   PPE_MRU_MTU_CTRL_MRU		GENMASK(13, 0)
 #define   PPE_MRU_MTU_CTRL_MTU		GENMASK(29, 16)
@@ -333,7 +280,8 @@
 #define   PPE_PSCH_ENS_PORT_BMP	GENMASK(15, 8)
 
 /* --- Buffer Manager (base 0x600000) --- */
-/* How the hash that spreads flows over the CPU port's queues is worked out:
+/*
+ * How the hash that spreads flows over the CPU port's queues is worked out:
  * one set for IPv6 and one for IPv4. Same addresses as on IPQ9574.
  */
 #define PPE_RSS_HASH_MASK		0xb4318
@@ -363,25 +311,26 @@
 #define   PPE_BM_SHARED_LIMIT		GENMASK(10, 0)
 
 #define PPE_BM_PORT_FC_W0(i)		(PPE_BM_BASE + 0x1000 + (i) * 0x10)
-#define PPE_BM_PORT_FC_W1(i)		(PPE_BM_BASE + 0x1000 + (i) * 0x10 + 0x4)
+#define PPE_BM_PORT_FC_W1(i) \
+	(PPE_BM_BASE + 0x1000 + (i) * 0x10 + 0x4)
 #define   PPE_BM_REACT_LIMIT		GENMASK(8, 0)
-#define   PPE_BM_RESUME_FLOOR		GENMASK(17, 9)
 #define   PPE_BM_RESUME_OFF		GENMASK(28, 18)
 #define   PPE_BM_CEILING_LO		GENMASK(31, 29)
 #define   PPE_BM_CEILING_HI		GENMASK(7, 0)
 #define   PPE_BM_WEIGHT		GENMASK(10, 8)
 #define   PPE_BM_DYNAMIC		BIT(11)
-#define   PPE_BM_PREALLOC		GENMASK(22, 12)
 
 /* --- Queue Manager (base 0x800000) --- */
 #define PPE_QM_BASE			0x800000
 
-/* What each unicast queue dropped: six counters for a queue, the frames in
+/*
+ * What each unicast queue dropped: six counters for a queue, the frames in
  * the first word of each, 32 bits wide and not cleared by reading
  */
 #define PPE_QM_UNI_DROP_COUNTERS	6
-#define PPE_QM_UNI_DROP_CNT(q, i)	(PPE_QM_BASE + 0x1e0000 + \
-					 ((q) * PPE_QM_UNI_DROP_COUNTERS + (i)) * 0x10)
+#define PPE_QM_UNI_DROP_CNT(q, i) \
+	(PPE_QM_BASE + 0x1e0000 + \
+	 ((q) * PPE_QM_UNI_DROP_COUNTERS + (i)) * 0x10)
 #define PPE_QM_UCAST_MAP(i)		(PPE_QM_BASE + 0x10000 + (i) * 0x10)
 #define   PPE_QM_PROFILE_ID		GENMASK(3, 0)
 #define   PPE_QM_QUEUE_ID		GENMASK(11, 4)
@@ -393,19 +342,23 @@
 #define   PPE_QM_PRI_CLASS		GENMASK(3, 0)
 
 #define PPE_QM_AC_UNI_W0(i)		(PPE_QM_BASE + 0x48000 + (i) * 0x10)
-#define PPE_QM_AC_UNI_W1(i)		(PPE_QM_BASE + 0x48000 + (i) * 0x10 + 0x4)
-#define PPE_QM_AC_UNI_W2(i)		(PPE_QM_BASE + 0x48000 + (i) * 0x10 + 0x8)
-#define PPE_QM_AC_UNI_W3(i)		(PPE_QM_BASE + 0x48000 + (i) * 0x10 + 0xc)
+#define PPE_QM_AC_UNI_W1(i) \
+	(PPE_QM_BASE + 0x48000 + (i) * 0x10 + 0x4)
+#define PPE_QM_AC_UNI_W2(i) \
+	(PPE_QM_BASE + 0x48000 + (i) * 0x10 + 0x8)
+#define PPE_QM_AC_UNI_W3(i) \
+	(PPE_QM_BASE + 0x48000 + (i) * 0x10 + 0xc)
 #define   PPE_AC_EN			BIT(0)
-#define   PPE_AC_GRP_ID		GENMASK(5, 4)
 #define   PPE_AC_SHARED_DYNAMIC	BIT(17)
 #define   PPE_AC_SHARED_WEIGHT		GENMASK(20, 18)
 #define   PPE_AC_SHARED_CEILING	GENMASK(31, 21)
 #define   PPE_AC_GRN_RESUME_OFF	GENMASK(23, 13)
 
 #define PPE_QM_AC_MUL_W0(i)		(PPE_QM_BASE + 0x4a000 + (i) * 0x10)
-#define PPE_QM_AC_MUL_W1(i)		(PPE_QM_BASE + 0x4a000 + (i) * 0x10 + 0x4)
-#define PPE_QM_AC_MUL_W2(i)		(PPE_QM_BASE + 0x4a000 + (i) * 0x10 + 0x8)
+#define PPE_QM_AC_MUL_W1(i) \
+	(PPE_QM_BASE + 0x4a000 + (i) * 0x10 + 0x4)
+#define PPE_QM_AC_MUL_W2(i) \
+	(PPE_QM_BASE + 0x4a000 + (i) * 0x10 + 0x8)
 #define   PPE_AC_MUL_EN		BIT(0)
 #define   PPE_AC_MUL_CEILING		GENMASK(26, 16)
 #define   PPE_AC_MUL_GRN_MAX_LO	GENMASK(31, 27)
@@ -413,28 +366,16 @@
 #define   PPE_AC_MUL_GRN_RESUME_HI	GENMASK(17, 11)
 
 #define PPE_QM_AC_GRP_W0(g)		(PPE_QM_BASE + 0x4c000 + (g) * 0x10)
-#define PPE_QM_AC_GRP_W1(g)		(PPE_QM_BASE + 0x4c000 + (g) * 0x10 + 0x4)
-#define PPE_QM_AC_GRP_W2(g)		(PPE_QM_BASE + 0x4c000 + (g) * 0x10 + 0x8)
+#define PPE_QM_AC_GRP_W1(g) \
+	(PPE_QM_BASE + 0x4c000 + (g) * 0x10 + 0x4)
+#define PPE_QM_AC_GRP_W2(g) \
+	(PPE_QM_BASE + 0x4c000 + (g) * 0x10 + 0x8)
 #define   PPE_AC_GRP_LIMIT		GENMASK(14, 4)
-#define   PPE_AC_GRP_PALLOC		GENMASK(26, 16)
 
 /* --- FDB fields --- */
-#define PPE_FDB_OP_CMD_ID		GENMASK(3, 0)
 #define PPE_FDB_OP_TYPE			GENMASK(7, 5)
-#define PPE_FDB_OP_HASH_BLOCK		GENMASK(9, 8)
-#define PPE_FDB_OP_MODE			BIT(10)
-#define PPE_FDB_OP_ENTRY_IDX		GENMASK(21, 11)
 
 #define PPE_FDB_RSLT_CMD_ID		GENMASK(3, 0)
-
-#define PPE_FDB_DATA1_VALID		BIT(16)
-#define PPE_FDB_DATA1_LKP_VALID	BIT(17)
-#define PPE_FDB_DATA1_VSI		GENMASK(22, 18)
-#define PPE_FDB_DATA1_DST_LO		GENMASK(31, 23)
-
-#define PPE_FDB_DATA2_DST_HI		GENMASK(2, 0)
-#define PPE_FDB_DATA2_DST_TYPE		GENMASK(4, 3)
-#define PPE_FDB_DATA2_HIT_AGE		GENMASK(10, 9)
 
 /* --- Constants --- */
 #define PPE_NUM_PORTS			8
@@ -446,27 +387,11 @@
 #define PPE_BM_PHY_START		8
 
 #define PPE_VSI_MAX			32
-#define PPE_VSI_INVALID			U32_MAX
 #define PPE_DEFAULT_MTU			1514
 #define PPE_MAX_FRAME_SIZE		12288
-#define PPE_AGE_UNIT_MS			8000
 
-#define PPE_FDB_TBL_NUM			2048
-#define PPE_FDB_OP_ADD			0
-#define PPE_FDB_OP_DEL			1
-#define PPE_FDB_OP_GET			2
-#define PPE_FDB_DST_PORT		2
-#define PPE_FDB_DST_PORTMAP		3
-#define PPE_FDB_AGE_STATIC		3
 #define PPE_FDB_OP_FLUSH		4
 
-#define PPE_XLT_TBL_NUM			64
-#define PPE_XLT_MISS_FWD_DROP		3
-#define PPE_XLT_CVID_DEL		2
-#define PPE_XLT_CKEY_TAGGED		4
-
-#define PPE_EG_UNTAGGED			0
-#define PPE_EG_TAGGED			1
 #define PPE_EG_UNMODIFIED		2
 
 #define PPE_MAX_SERVICE_CODES		256

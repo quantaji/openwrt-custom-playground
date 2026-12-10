@@ -4,19 +4,31 @@
  * with one network device per front-panel port.
  */
 
+#include <linux/array_size.h>
 #include <linux/clk.h>
+#include <linux/compiler.h>
 #include <linux/cpumask.h>
 #include <linux/delay.h>
+#include <linux/dev_printk.h>
+#include <linux/device.h>
+#include <linux/err.h>
+#include <linux/errno.h>
+#include <linux/minmax.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/property.h>
 #include <linux/regmap.h>
 #include <linux/reset.h>
+#include <linux/workqueue.h>
+#include <net/devlink.h>
 
+#include "edma.h"
 #include "ppe.h"
 
-/* PPE registers, then the EDMA block at EDMA_BASE_OFFSET; see the "reg"
+/*
+ * PPE registers, then the EDMA block at EDMA_BASE_OFFSET; see the "reg"
  * of the ethernet-switch node.
  */
 #define PPE_REG_SPACE_SIZE	0xbb0000
@@ -39,7 +51,8 @@ static void ppe_clk_disable(struct ppe_device *ppe_dev)
 	clk_bulk_disable_unprepare(ppe_dev->num_clks, ppe_dev->clks);
 }
 
-/* Turn on the clocks of the PPE and of every port the board has, then pull
+/*
+ * Turn on the clocks of the PPE and of every port the board has, then pull
  * the whole PPE through reset. The clocks are on before the reset, as they
  * were with qca_ppe.
  */
@@ -138,10 +151,11 @@ static int ppe_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, ppe_dev);
 
-	INIT_DELAYED_WORK(&ppe_dev->stats_work, ppe_port_stats_work);
+	INIT_DELAYED_WORK(&ppe_dev->stats_work, ppe_stats_work);
 	schedule_delayed_work(&ppe_dev->stats_work, 0);
 
-	/* The devlink instance is registered last. An error the hardware
+	/*
+	 * The devlink instance is registered last. An error the hardware
 	 * reports before that is kept and reported now.
 	 */
 	edma_misc_irq_enable(ppe_dev, true);
@@ -168,7 +182,8 @@ static void ppe_remove(struct platform_device *pdev)
 {
 	struct ppe_device *ppe_dev = platform_get_drvdata(pdev);
 
-	/* Nothing is reported once the devlink instance is unregistered.
+	/*
+	 * Nothing is reported once the devlink instance is unregistered.
 	 * What the polls still find until they are stopped is only counted;
 	 * edma_teardown() waits for the work a last time.
 	 */

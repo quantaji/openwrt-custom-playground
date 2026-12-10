@@ -4,22 +4,31 @@
  * each network device, and the health reporters.
  */
 
+#include <linux/array_size.h>
+#include <linux/err.h>
+#include <linux/errno.h>
+#include <linux/ioport.h>
 #include <linux/netdevice.h>
 #include <linux/platform_device.h>
 #include <linux/regmap.h>
+#include <linux/spinlock.h>
+#include <linux/types.h>
 #include <linux/unaligned.h>
 #include <net/devlink.h>
 
-#include "ppe.h"
+#include "edma.h"
 #include "edma_regs.h"
+#include "ppe.h"
 
-/* Nothing of what a devlink instance can be asked to do applies yet. The
+/*
+ * Nothing of what a devlink instance can be asked to do applies yet. The
  * instance is there for the ports and the health reporters to hang on.
  */
 static const struct devlink_ops ppe_devlink_ops = {
 };
 
-/* Create the devlink instance. It is registered last, when everything that
+/*
+ * Create the devlink instance. It is registered last, when everything that
  * hangs on it is there.
  */
 int ppe_devlink_alloc(struct ppe_device *ppe_dev)
@@ -41,7 +50,8 @@ int ppe_devlink_alloc(struct ppe_device *ppe_dev)
 	return 0;
 }
 
-/* A physical port, numbered as in the PPE, on the switch all ports share.
+/*
+ * A physical port, numbered as in the PPE, on the switch all ports share.
  * The netdev has to be tied to its port before it is registered.
  */
 int ppe_devlink_port_register(struct ppe_port *port)
@@ -75,7 +85,8 @@ void ppe_devlink_port_unregister(struct ppe_port *port)
 	port->devlink_registered = false;
 }
 
-/* ------------------------------------------------------------------------
+/*
+ * ------------------------------------------------------------------------
  * The health reporters.
  *
  * edma_hw: the errors the hardware reports with its error interrupt. Its
@@ -190,16 +201,20 @@ static int edma_hw_diagnose(struct devlink_health_reporter *reporter,
 {
 	struct ppe_device *ppe_dev = devlink_health_reporter_priv(reporter);
 	struct edma *edma = &ppe_dev->edma;
-	u32 status, mask;
+	unsigned long flags;
+	u32 status, enabled;
 	int i;
 
 	regmap_read(ppe_dev->regmap, EDMA_BASE_OFFSET + EDMA_REG_MISC_INT_STAT,
 		    &status);
-	regmap_read(ppe_dev->regmap, EDMA_BASE_OFFSET + EDMA_REG_MISC_INT_MASK,
-		    &mask);
+
+	/* What the driver left unmasked, as it keeps it itself */
+	spin_lock_irqsave(&edma->misc_lock, flags);
+	enabled = edma->misc_enabled;
+	spin_unlock_irqrestore(&edma->misc_lock, flags);
 
 	devlink_fmsg_u32_pair_put(fmsg, "status", status);
-	devlink_fmsg_u32_pair_put(fmsg, "unmasked", mask);
+	devlink_fmsg_u32_pair_put(fmsg, "unmasked", enabled);
 	devlink_fmsg_pair_nest_start(fmsg, "errors");
 	devlink_fmsg_obj_nest_start(fmsg);
 	for (i = 0; i < EDMA_MISC_NUM_ERRORS; i++)
@@ -214,7 +229,8 @@ static int edma_hw_diagnose(struct devlink_health_reporter *reporter,
 	return 0;
 }
 
-/* @priv_ctx is what the report came with; there is none when the user asks
+/*
+ * @priv_ctx is what the report came with; there is none when the user asks
  * for a dump and none is stored.
  */
 static int edma_hw_dump(struct devlink_health_reporter *reporter,
@@ -255,7 +271,8 @@ static int edma_ring_diagnose(struct devlink_health_reporter *reporter,
 	return 0;
 }
 
-/* Which ring, which slot, and the words the hardware handed back: for a
+/*
+ * Which ring, which slot, and the words the hardware handed back: for a
  * page, what the page says it is and the status of its slot; for a
  * completion, what it names. Neither is part of a packet.
  */
@@ -302,7 +319,8 @@ static int edma_rxfill_dump(struct devlink_health_reporter *reporter,
 	return 0;
 }
 
-/* After a recovery the next error within the grace period is not recovered
+/*
+ * After a recovery the next error within the grace period is not recovered
  * from by itself: an error the hardware keeps reporting must not go round
  * without end. There is no burst period for the same reason.
  */

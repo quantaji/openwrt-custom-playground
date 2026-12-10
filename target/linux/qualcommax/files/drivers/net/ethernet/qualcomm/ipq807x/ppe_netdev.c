@@ -3,20 +3,40 @@
  * The Linux side of one PPE port: its network device.
  */
 
+#include <linux/array_size.h>
+#include <linux/compiler.h>
+#include <linux/cpumask.h>
+#include <linux/dev_printk.h>
+#include <linux/device.h>
+#include <linux/err.h>
+#include <linux/errno.h>
 #include <linux/etherdevice.h>
+#include <linux/if.h>
+#include <linux/if_ether.h>
 #include <linux/netdevice.h>
 #include <linux/of.h>
 #include <linux/of_net.h>
+#include <linux/phy.h>
 #include <linux/phylink.h>
 #include <linux/rtnetlink.h>
-#include <net/netdev_queues.h>
+#include <linux/skbuff.h>
+#include <linux/slab.h>
+#include <linux/types.h>
 
-#include "ppe.h"
+#include "edma.h"
 #include "edma_regs.h"
+#include "ppe.h"
 
-/* Get one packet ready for the EDMA: one piece of memory that is the
+/*
+ * Get one packet ready for the EDMA: one piece of memory that is the
  * driver's alone, long enough for the hardware, with room in front for the
  * pre-header. Then it goes into the TX ring of its TX queue.
+ *
+ * When this returns NETDEV_TX_OK the packet is the driver's: it has been
+ * freed here or will be when its completion comes. NETDEV_TX_BUSY comes from
+ * edma_xmit() alone, when the TX ring is full: the packet is not in the
+ * ring, the driver keeps no pointer to it and does not free it, and the
+ * stack sends it again as far as it has been prepared here.
  */
 static netdev_tx_t ppe_netdev_xmit(struct sk_buff *skb,
 				   struct net_device *netdev)
@@ -53,7 +73,8 @@ drop:
 	return NETDEV_TX_OK;
 }
 
-/* The link is only worked on between open and stop: phylink_start() runs the
+/*
+ * The link is only worked on between open and stop: phylink_start() runs the
  * interface configuration and then waits for the PHY, phylink_stop() takes
  * the link down first.
  *
@@ -83,7 +104,8 @@ static int ppe_netdev_stop(struct net_device *netdev)
 	return 0;
 }
 
-/* Only the PPE's frame size limits of this port change. The RX buffers stay
+/*
+ * Only the PPE's frame size limits of this port change. The RX buffers stay
  * as they are: a frame longer than one is spread over several by the
  * hardware.
  */
@@ -101,12 +123,6 @@ static int ppe_netdev_change_mtu(struct net_device *netdev, int new_mtu)
 	return 0;
 }
 
-static void ppe_netdev_get_stats64(struct net_device *netdev,
-				   struct rtnl_link_stats64 *stats)
-{
-	ppe_port_get_stats64(netdev_priv(netdev), stats);
-}
-
 static int ppe_netdev_eth_ioctl(struct net_device *netdev, struct ifreq *ifr,
 				int cmd)
 {
@@ -114,42 +130,6 @@ static int ppe_netdev_eth_ioctl(struct net_device *netdev, struct ifreq *ifr,
 
 	return phylink_mii_ioctl(port->phylink, ifr, cmd);
 }
-
-/* What the stack has a place of its own for, for each queue: how many packets
- * went into a TX queue and how often it was stopped and woken. A port's TX
- * queue is a TX ring of its own.
- * The RX rings belong to no port, so there is nothing to say for a port's RX
- * queue; the stack asks all the same.
- */
-static void ppe_netdev_get_queue_stats_rx(struct net_device *netdev, int idx,
-					  struct netdev_queue_stats_rx *stats)
-{
-}
-
-static void ppe_netdev_get_queue_stats_tx(struct net_device *netdev, int idx,
-					  struct netdev_queue_stats_tx *stats)
-{
-	struct ppe_port *port = netdev_priv(netdev);
-
-	stats->packets = port->tx_ring_packets[idx];
-	stats->stop = port->tx_ring_stopped[idx];
-	stats->wake = port->tx_ring_woken[idx] + port->tx_ring_rewoken[idx];
-}
-
-static void ppe_netdev_get_base_stats(struct net_device *netdev,
-				      struct netdev_queue_stats_rx *rx,
-				      struct netdev_queue_stats_tx *tx)
-{
-	tx->packets = 0;
-	tx->stop = 0;
-	tx->wake = 0;
-}
-
-static const struct netdev_stat_ops ppe_netdev_stat_ops = {
-	.get_queue_stats_rx = ppe_netdev_get_queue_stats_rx,
-	.get_queue_stats_tx = ppe_netdev_get_queue_stats_tx,
-	.get_base_stats = ppe_netdev_get_base_stats,
-};
 
 static const struct net_device_ops ppe_netdev_ops = {
 	.ndo_open = ppe_netdev_open,
@@ -159,10 +139,11 @@ static const struct net_device_ops ppe_netdev_ops = {
 	.ndo_set_mac_address = eth_mac_addr,
 	.ndo_validate_addr = eth_validate_addr,
 	.ndo_change_mtu = ppe_netdev_change_mtu,
-	.ndo_get_stats64 = ppe_netdev_get_stats64,
+	.ndo_get_stats64 = ppe_stats_get_stats64,
 };
 
-/* Create the port's phylink and attach the PHY its node names. Both the PCS
+/*
+ * Create the port's phylink and attach the PHY its node names. Both the PCS
  * and the PHY belong to other drivers; when one of them is not there yet the
  * error is handed back as it is, so that the probe can be deferred. This runs
  * before any PPE hardware is touched, so there is nothing to undo then.
@@ -195,7 +176,8 @@ static int ppe_netdev_phylink_create(struct ppe_port *port)
 	ret = phylink_of_phy_connect(phylink, port->np, 0);
 	if (ret) {
 		phylink_destroy(phylink);
-		return dev_err_probe(dev, ret, "port %d: cannot attach the PHY\n",
+		return dev_err_probe(dev, ret,
+				     "port %d: cannot attach the PHY\n",
 				     port->port_id);
 	}
 
@@ -204,13 +186,14 @@ static int ppe_netdev_phylink_create(struct ppe_port *port)
 	return 0;
 }
 
-/* Allocate the netdev of one port. The name comes from the port node's
+/*
+ * Allocate the netdev of one port. The name comes from the port node's
  * "label"; the address from the port node, or a random one if it has none.
  */
 static int ppe_netdev_alloc(struct ppe_device *ppe_dev, struct device_node *np)
 {
-	const char *name = "eth%d";
 	int name_type = NET_NAME_ENUM;
+	const char *name = "eth%d";
 	struct net_device *netdev;
 	struct ppe_port *port;
 	u32 port_id;
@@ -219,8 +202,8 @@ static int ppe_netdev_alloc(struct ppe_device *ppe_dev, struct device_node *np)
 
 	ret = of_property_read_u32(np, "reg", &port_id);
 	if (ret)
-		return dev_err_probe(ppe_dev->dev, ret, "%pOF: no port number\n",
-				     np);
+		return dev_err_probe(ppe_dev->dev, ret,
+				     "%pOF: no port number\n", np);
 
 	if (port_id < 1 || port_id > ppe_dev->soc->num_gmacs ||
 	    ppe_dev->ports[port_id])
@@ -246,7 +229,7 @@ static int ppe_netdev_alloc(struct ppe_device *ppe_dev, struct device_node *np)
 	port->port_id = port_id;
 	port->num_txq = num_txq;
 
-	ret = ppe_port_stats_alloc(port);
+	ret = ppe_stats_alloc(port);
 	if (ret) {
 		of_node_put(port->np);
 		free_netdev(netdev);
@@ -257,7 +240,7 @@ static int ppe_netdev_alloc(struct ppe_device *ppe_dev, struct device_node *np)
 	netdev->dev.of_node = np;
 	netdev->netdev_ops = &ppe_netdev_ops;
 	netdev->ethtool_ops = &ppe_ethtool_ops;
-	netdev->stat_ops = &ppe_netdev_stat_ops;
+	netdev->stat_ops = &ppe_stats_queue_ops;
 	netdev->needed_headroom = EDMA_PREHDR_SIZE;
 	netdev->max_mtu = ppe_dev->soc->max_mtu;
 
@@ -284,26 +267,30 @@ static int ppe_netdev_alloc(struct ppe_device *ppe_dev, struct device_node *np)
 	return 0;
 }
 
-/* Every port has TX rings of its own. The hardware has more of them for the
+/*
+ * Every port has TX rings of its own. The hardware has more of them for the
  * host than a board's ports need at the lower count, but not always enough
  * to give every port with a 10G MAC the higher one. So the board's ports are
  * counted first: the ports with a 10G MAC get the higher count if the rings
  * go round that way, else the same as the others. Then the rings are dealt
  * out by port number, from the host's lowest ring up. On this SoC, with
- * rings 10 to 23 for the host and a board with ports 2 to 6: ports 2, 3 and 4 have
- * rings 10 to 15, two each, port 5 has 16 to 19 and port 6 has 20 to 23.
+ * rings 10 to 23 for the host and a board with ports 2 to 6: ports 2, 3 and 4
+ * have rings 10 to 15, two each, port 5 has 16 to 19 and port 6 has 20 to 23.
  */
 int ppe_netdev_alloc_all(struct ppe_device *ppe_dev)
 {
 	const struct ppe_soc_data *soc = ppe_dev->soc;
-	int host_rings = soc->edma_num_txdesc_rings - soc->edma_tx_ring_first;
-	struct device_node *ports_np;
 	int num_xgmac = 0, num_gmac = 0;
+	struct device_node *ports_np;
+	int host_rings;
 	u32 port_id;
 	int ret = 0;
 	int ring, i;
 
-	ports_np = of_get_child_by_name(ppe_dev->dev->of_node, "ethernet-ports");
+	host_rings = soc->edma_num_txdesc_rings - soc->edma_tx_ring_first;
+
+	ports_np = of_get_child_by_name(ppe_dev->dev->of_node,
+					"ethernet-ports");
 	if (!ports_np)
 		return dev_err_probe(ppe_dev->dev, -ENODEV,
 				     "no ethernet-ports node\n");
@@ -350,7 +337,8 @@ int ppe_netdev_alloc_all(struct ppe_device *ppe_dev)
 	return ret;
 }
 
-/* Tell the stack which CPUs send on which TX queue of a port: the CPUs are
+/*
+ * Tell the stack which CPUs send on which TX queue of a port: the CPUs are
  * dealt out over the queues in turn. With as many CPUs as queues every CPU
  * has a queue, and with it a TX ring, to itself; with more, several share
  * one.
@@ -375,7 +363,8 @@ static void ppe_netdev_xps_set(struct ppe_port *port)
 	free_cpumask_var(mask);
 }
 
-/* A registered netdev can be opened and can send at once. When one of them
+/*
+ * A registered netdev can be opened and can send at once. When one of them
  * cannot be registered the ones before it are taken back here, so that the
  * caller is free to take the EDMA down.
  */

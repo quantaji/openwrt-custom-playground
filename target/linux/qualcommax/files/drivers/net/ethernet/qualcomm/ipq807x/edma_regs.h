@@ -13,9 +13,9 @@
 #define EDMA_BASE_OFFSET 0xb00000
 
 /* Global / control registers */
-#define EDMA_REG_MAS_CTRL 0x0
 #define EDMA_REG_PORT_CTRL 0x4
-/* Which RX fill ring an RX ring takes its buffers from: three bits for each
+/*
+ * Which RX fill ring an RX ring takes its buffers from: three bits for each
  * RX ring, ten RX rings to a register
  */
 #define EDMA_REG_RXDESC2FILL_MAP(n) (0x18 + 0x4 * (n))
@@ -42,15 +42,15 @@
 #define EDMA_DMAR_RXFILL_NUM_SHIFT 12
 
 #define EDMA_DMAR_REQ_PRI_SET(x) \
-	(((x)&EDMA_DMAR_REQ_PRI_MASK) << EDMA_DMAR_REQ_PRI_SHIFT)
+	(((x) & EDMA_DMAR_REQ_PRI_MASK) << EDMA_DMAR_REQ_PRI_SHIFT)
 #define EDMA_DMAR_TXDATA_NUM_SET(x) \
-	(((x)&EDMA_DMAR_TXDATA_NUM_MASK) << EDMA_DMAR_TXDATA_NUM_SHIFT)
+	(((x) & EDMA_DMAR_TXDATA_NUM_MASK) << EDMA_DMAR_TXDATA_NUM_SHIFT)
 #define EDMA_DMAR_TXDESC_NUM_SET(x) \
-	(((x)&EDMA_DMAR_TXDESC_NUM_MASK) << EDMA_DMAR_TXDESC_NUM_SHIFT)
+	(((x) & EDMA_DMAR_TXDESC_NUM_MASK) << EDMA_DMAR_TXDESC_NUM_SHIFT)
 #define EDMA_DMAR_RXFILL_NUM_SET(x) \
-	(((x)&EDMA_DMAR_RXFILL_NUM_MASK) << EDMA_DMAR_RXFILL_NUM_SHIFT)
+	(((x) & EDMA_DMAR_RXFILL_NUM_MASK) << EDMA_DMAR_RXFILL_NUM_SHIFT)
 #define EDMA_DMAR_BURST_LEN_SET(x) \
-	(((x)&EDMA_DMAR_BURST_LEN_MASK) << EDMA_DMAR_BURST_LEN_SHIFT)
+	(((x) & EDMA_DMAR_BURST_LEN_MASK) << EDMA_DMAR_BURST_LEN_SHIFT)
 
 #define EDMA_AXIW_MAX_WR_SIZE_EN 0x400
 
@@ -61,7 +61,6 @@
 #define EDMA_REG_TXDESC_RING_SIZE(n) (0x100c + (0x1000 * (n)))
 #define EDMA_REG_TXDESC_CTRL(n) (0x1010 + (0x1000 * (n)))
 
-#define EDMA_TXDESC_PROD_IDX_MASK 0xffff
 #define EDMA_TXDESC_CONS_IDX_MASK 0xffff
 #define EDMA_TXDESC_RING_SIZE_MASK 0xffff
 #define EDMA_TXDESC_TX_EN 0x1
@@ -137,7 +136,8 @@
 /* TXDESC to TXCMPL ring mapping, laid out like the RX one */
 #define EDMA_REG_TXDESC2CMPL_MAP(n) (0x0c + 0x4 * (n))
 
-/* How many PPE queues one entry of the QID to ring table maps, and how many
+/*
+ * How many PPE queues one entry of the QID to ring table maps, and how many
  * entries the table has
  */
 #define EDMA_QID2RID_QUEUES_PER_ENTRY 8
@@ -154,7 +154,8 @@
 #define EDMA_MISC_PKT_LEN_LE_40 0x80
 #define EDMA_MISC_DATA_LEN_ERR 0x100
 
-/* Ring sizes. The TX ring is stopped when fewer than EDMA_TX_RING_THRESH
+/*
+ * Ring sizes. The TX ring is stopped when fewer than EDMA_TX_RING_THRESH
  * slots are left. How many packets wait in a TX ring is for the stack's byte
  * queue limit to decide, not for the ring: the ring is long enough never to
  * be the first to fill with full-sized frames. A TX completion ring reports
@@ -171,7 +172,8 @@ struct edma_txdesc {
 	__le32 word1;
 };
 
-/* buffer_addr holds what the driver put into the first four bytes of the
+/*
+ * buffer_addr holds what the driver put into the first four bytes of the
  * packet's pre-header: its slot in the TX ring.
  */
 struct edma_txcmpl {
@@ -191,7 +193,8 @@ struct edma_rxdesc {
 
 #define EDMA_TXDESC_PREHEADER BIT(29)
 
-/* What the driver puts into the first four bytes of a TX packet's pre-header
+/*
+ * What the driver puts into the first four bytes of a TX packet's pre-header
  * and gets back in the TX completion ring: the TX ring's number and the slot
  */
 #define EDMA_TX_OPAQUE_RING_SHIFT 16
@@ -199,12 +202,14 @@ struct edma_rxdesc {
 #define EDMA_TXDESC_DATA_OFFSET_SHIFT 16
 #define EDMA_TXDESC_DATA_LENGTH_MASK 0xffff
 
-/* Set in every slot but the last of a frame the hardware had to spread over
+/*
+ * Set in every slot but the last of a frame the hardware had to spread over
  * more than one RX buffer
  */
 #define EDMA_RXDESC_MORE BIT(30)
 
-/* The 32 bytes in front of every packet. On RX the hardware fills them in,
+/*
+ * The 32 bytes in front of every packet. On RX the hardware fills them in,
  * on TX the driver does. Everything the driver does not set stays zero.
  */
 struct edma_preheader {
@@ -221,7 +226,8 @@ struct edma_preheader {
 
 #define EDMA_PREHDR_SIZE (sizeof(struct edma_preheader))
 
-/* src_info and dst_info: type "port" in the upper byte, the port number in
+/*
+ * src_info and dst_info: type "port" in the upper byte, the port number in
  * the lower bits
  */
 #define EDMA_PREHDR_TYPE_PORT 0x20

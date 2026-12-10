@@ -8,6 +8,8 @@ START=93
 
 PROG=smp_affinity
 
+extra_command "edma" "Bind the interrupts of the EDMA rings, if they are there"
+
 log_msg() {
 
   local irq_name="$1" affinity="$2" irq="$3"
@@ -81,81 +83,19 @@ set_affinity() {
     done
 }
 
-set_thread_affinity() {
-
-  local pid="$1" affinity="$2" bitmask
-
-  [ -n "$pid" ] || return
-  bitmask=$(cpus_to_bitmask "$affinity") &&
-    taskset -p "$bitmask" "$pid" >/dev/null
-}
-
-######################################################################
-### Prints the PIDs of the threads whose name starts with the given
-### prefix, one per line, lowest PID first. The EDMA's NAPI threads all
-### carry the same name; the driver starts them in the order of its
-### rings, so the lowest PID is the thread of the first ring. The order
-### /proc lists them in is not that: it sorts PIDs as text, 1000
-### before 998.
-## 1st argument: start of the thread name ("napi/edma_rx-") (req)
-######################################################################
-
-threads_by_prefix() {
-
-  local prefix="$1" comm comm_path pid
-
-  for comm_path in /proc/[0-9]*/comm; do
-    read -r comm < "$comm_path" 2>/dev/null || continue
-    case "$comm" in
-      "$prefix"*) ;;
-      *) continue ;;
-    esac
-    pid="${comm_path#/proc/}"
-    echo "${pid%/comm}"
-  done | sort -n
-}
-
-######################################################################
-### Gives every thread whose name starts with the given prefix a CPU
-### of its own: the one with the lowest PID goes to CPU 0, the next to
-### CPU 1 and so on, starting over when the CPUs run out. For the EDMA
-### that puts the thread of ring n on the CPU its interrupt goes to.
-## 1st argument: start of the thread name ("napi/edma_rx-") (req)
-######################################################################
-
-spread_threads() {
-
-  local prefix="$1" pid cpu=0 ncpu
-
-  ncpu=$(grep -c '^processor' /proc/cpuinfo)
-
-  for pid in $(threads_by_prefix "$prefix"); do
-    set_thread_affinity "$pid" "$cpu"
-    cpu=$(( (cpu + 1) % ncpu ))
-  done
-}
-
 enable_affinity_edma() {
 
-  local seconds=0 n ncpu
+  local n ncpu
 
-  # The EDMA polls every RX ring in a NAPI thread named after the netdev
-  # the driver hangs them on: napi/edma_rx-<id>. The TX completion rings
-  # are polled in softirq context, on the CPU their interrupt goes to,
-  # and have no threads.
-  while [ "$seconds" -lt 60 ]; do
-    [ -n "$(threads_by_prefix 'napi/edma_rx-')" ] && break
-
-    seconds=$((seconds + 1))
-    sleep 1
-  done
-
-  [ -n "$(threads_by_prefix 'napi/edma_rx-')" ] || return
-
-  spread_threads 'napi/edma_rx-'
+  # The driver registers its error interrupt last: when that one is there,
+  # the twelve interrupts of the rings are there as well. When it is not,
+  # the driver has not loaded yet; the net hotplug script calls "edma"
+  # when the driver's ports show up.
+  grep -q 'edma_misc' /proc/interrupts || return
 
   # The interrupts carry the number of the ring they belong to, counted
-  # from 0, and go to the CPU of that number.
+  # from 0, and go to the CPU of that number. A ring is polled in softirq
+  # context on the CPU its interrupt goes to.
   ncpu=$(grep -c '^processor' /proc/cpuinfo)
   for n in 0 1 2 3; do
     set_affinity "edma_rxdesc$n" $((n % ncpu))
@@ -182,6 +122,27 @@ enable_affinity_ipq807x() {
   set_affinity 'ppdu-end-interrupts-mac2'      2
   set_affinity 'ppdu-end-interrupts-mac3'      3
 
+}
+
+######################################################################
+### Binds the interrupts of the EDMA rings. Called by the net hotplug
+### script when a port of the ipq807x-eth driver shows up, which is how
+### they get bound when the driver loads after boot() has run.
+######################################################################
+
+edma() {
+
+  local enable
+
+  config_load     smp_affinity
+
+  config_get_bool enable     "general" enable     1
+  config_get_bool enable_log "general" enable_log 1
+
+  [ "$enable"     -eq 1 ] && enable=true     || enable=false
+  [ "$enable_log" -eq 1 ] && enable_log=true || enable_log=false
+
+  $enable && enable_affinity_edma
 }
 
 boot() {
