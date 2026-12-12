@@ -11,12 +11,15 @@
 #include <linux/bits.h>
 #include <linux/delay.h>
 #include <linux/dev_printk.h>
+#include <linux/device.h>
 #include <linux/errno.h>
+#include <linux/export.h>
 #include <linux/if_ether.h>
 #include <linux/if_vlan.h>
 #include <linux/mutex.h>
 #include <linux/random.h>
 #include <linux/regmap.h>
+#include <linux/soc/qcom/ipq807x-eth.h>
 #include <linux/types.h>
 
 #include "edma_regs.h"
@@ -1083,3 +1086,21 @@ void ppe_hw_config(struct ppe_device *ppe_dev)
 
 	mutex_unlock(&ppe_dev->config_lock);
 }
+
+/*
+ * For the NSS firmware loader; see <linux/soc/qcom/ipq807x-eth.h>. The CPU
+ * port's bridge TX gate: whether the PPE hands frames to the EDMA, for the
+ * host and for a firmware alike. The loader closes it while the queue to
+ * ring table is not as the host needs it. An error says the gate may not be
+ * as asked.
+ */
+int ipq807x_cpu_rx_gate(struct device *dev, bool open)
+{
+	struct ppe_device *ppe_dev = dev_get_drvdata(dev);
+
+	return regmap_update_bits(ppe_dev->regmap,
+				  PPE_PORT_BRIDGE_CTRL(QCA_PPE_CPU_PORT),
+				  PPE_PORT_BRIDGE_CTRL_TXMAC_EN,
+				  open ? PPE_PORT_BRIDGE_CTRL_TXMAC_EN : 0);
+}
+EXPORT_SYMBOL_GPL(ipq807x_cpu_rx_gate);

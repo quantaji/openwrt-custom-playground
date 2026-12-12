@@ -24,6 +24,7 @@
 #include <linux/dma-mapping.h>
 #include <linux/err.h>
 #include <linux/errno.h>
+#include <linux/export.h>
 #include <linux/if_ether.h>
 #include <linux/if_vlan.h>
 #include <linux/interrupt.h>
@@ -34,6 +35,7 @@
 #include <linux/regmap.h>
 #include <linux/reset.h>
 #include <linux/skbuff.h>
+#include <linux/soc/qcom/ipq807x-eth.h>
 #include <linux/spinlock.h>
 #include <linux/sprintf.h>
 #include <linux/string.h>
@@ -225,11 +227,15 @@ static void edma_ring_maps_write(struct ppe_device *ppe_dev)
 /*
  * The entry of the queue to ring table that holds the host's PPE queues:
  * queue n of them goes to the host's RX ring n, the ones left over to the
- * last RX ring. The entry is the host's alone and is written as a whole, so
- * this can be called again at any time, which a firmware that rewrites the
- * table when it starts will make necessary.
+ * last RX ring.
  */
-void edma_qid2rid_write_host(struct ppe_device *ppe_dev)
+static unsigned int edma_qid2rid_host_entry(struct ppe_device *ppe_dev)
+{
+	return ppe_dev->soc->edma_host_queue_base /
+	       EDMA_QID2RID_QUEUES_PER_ENTRY;
+}
+
+static u32 edma_qid2rid_host_val(struct ppe_device *ppe_dev)
 {
 	const struct ppe_soc_data *soc = ppe_dev->soc;
 	struct edma *edma = &ppe_dev->edma;
@@ -242,10 +248,31 @@ void edma_qid2rid_write_host(struct ppe_device *ppe_dev)
 		val |= ring << (i * 4);
 	}
 
+	return val;
+}
+
+/* Every other entry: all its queues go to the host's last RX ring */
+static u32 edma_qid2rid_rest_val(struct ppe_device *ppe_dev)
+{
+	u32 val = 0;
+	int i;
+
+	for (i = 0; i < EDMA_QID2RID_QUEUES_PER_ENTRY; i++)
+		val |= (ppe_dev->soc->edma_num_rxdesc_rings - 1) << (i * 4);
+
+	return val;
+}
+
+/*
+ * The host's entry is the host's alone and is written as a whole, so this
+ * can be called again at any time, which a firmware that rewrites the table
+ * when it starts makes necessary.
+ */
+void edma_qid2rid_write_host(struct ppe_device *ppe_dev)
+{
 	regmap_write(ppe_dev->regmap, EDMA_BASE_OFFSET +
-		     EDMA_QID2RID_TABLE_MEM(soc->edma_host_queue_base /
-					    EDMA_QID2RID_QUEUES_PER_ENTRY),
-		     val);
+		     EDMA_QID2RID_TABLE_MEM(edma_qid2rid_host_entry(ppe_dev)),
+		     edma_qid2rid_host_val(ppe_dev));
 }
 
 /*
@@ -257,20 +284,92 @@ void edma_qid2rid_write_host(struct ppe_device *ppe_dev)
  */
 static void edma_qid2rid_write_rest(struct ppe_device *ppe_dev)
 {
-	const struct ppe_soc_data *soc = ppe_dev->soc;
-	int host_entry = soc->edma_host_queue_base /
-			 EDMA_QID2RID_QUEUES_PER_ENTRY;
-	u32 val = 0;
+	unsigned int host_entry = edma_qid2rid_host_entry(ppe_dev);
+	u32 val = edma_qid2rid_rest_val(ppe_dev);
 	int i;
-
-	for (i = 0; i < EDMA_QID2RID_QUEUES_PER_ENTRY; i++)
-		val |= (soc->edma_num_rxdesc_rings - 1) << (i * 4);
 
 	for (i = 0; i < EDMA_QID2RID_DEPTH; i++)
 		if (i != host_entry)
 			regmap_write(ppe_dev->regmap, EDMA_BASE_OFFSET +
 				     EDMA_QID2RID_TABLE_MEM(i), val);
 }
+
+/*
+ * For the NSS firmware loader; see <linux/soc/qcom/ipq807x-eth.h>. A core's
+ * firmware rewrites the queue to ring table when it starts, and the loader
+ * has the host's part of it put back.
+ */
+unsigned int ipq807x_qid2rid_host_entry(struct device *dev)
+{
+	return edma_qid2rid_host_entry(dev_get_drvdata(dev));
+}
+EXPORT_SYMBOL_GPL(ipq807x_qid2rid_host_entry);
+
+/*
+ * Read an entry. An error is returned as it is: the caller must not take
+ * what is in @val for the entry then.
+ */
+int ipq807x_qid2rid_read(struct device *dev, unsigned int entry, u32 *val)
+{
+	struct ppe_device *ppe_dev = dev_get_drvdata(dev);
+
+	return regmap_read(ppe_dev->regmap,
+			   EDMA_BASE_OFFSET + EDMA_QID2RID_TABLE_MEM(entry),
+			   val);
+}
+EXPORT_SYMBOL_GPL(ipq807x_qid2rid_read);
+
+/*
+ * Write the host's entry and say whether it reads back as written: -EIO if
+ * it reads back as something else, the error of the read if it cannot be
+ * read
+ */
+int ipq807x_qid2rid_restore_host(struct device *dev)
+{
+	struct ppe_device *ppe_dev = dev_get_drvdata(dev);
+	unsigned int entry = edma_qid2rid_host_entry(ppe_dev);
+	u32 val;
+	int ret;
+
+	edma_qid2rid_write_host(ppe_dev);
+
+	ret = ipq807x_qid2rid_read(dev, entry, &val);
+	if (ret)
+		return ret;
+
+	return val == edma_qid2rid_host_val(ppe_dev) ? 0 : -EIO;
+}
+EXPORT_SYMBOL_GPL(ipq807x_qid2rid_restore_host);
+
+/*
+ * Write the whole table as the driver writes it when it loads and say
+ * whether all of it reads back as written, as for the host's entry. Only
+ * for a core that has been put back into reset: the entries that are not
+ * the host's are the firmware's for as long as it runs.
+ */
+int ipq807x_qid2rid_restore_all(struct device *dev)
+{
+	struct ppe_device *ppe_dev = dev_get_drvdata(dev);
+	unsigned int host_entry = edma_qid2rid_host_entry(ppe_dev);
+	u32 want, val;
+	int i, ret;
+
+	edma_qid2rid_write_rest(ppe_dev);
+	edma_qid2rid_write_host(ppe_dev);
+
+	for (i = 0; i < EDMA_QID2RID_DEPTH; i++) {
+		want = i == host_entry ? edma_qid2rid_host_val(ppe_dev) :
+					 edma_qid2rid_rest_val(ppe_dev);
+		ret = ipq807x_qid2rid_read(dev, i, &val);
+		if (ret)
+			return ret;
+		if (val != want)
+			return -EIO;
+	}
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(ipq807x_qid2rid_restore_all);
 
 int edma_ring_alloc(struct ppe_device *ppe_dev, struct edma_ring *ring,
 		    int count)

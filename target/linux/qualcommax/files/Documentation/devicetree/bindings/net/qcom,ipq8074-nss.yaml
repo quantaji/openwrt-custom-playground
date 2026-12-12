@@ -1,0 +1,225 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/net/qcom,ipq8074-nss.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Qualcomm IPQ807x NSS (network subsystem) core
+
+maintainers:
+  - OpenWrt NSS adaptation <noreply@invalid>
+
+description: |
+  An IPQ807x SoC has two NSS cores, packet processing cores that run the NSS
+  firmware. Each core is a node of its own. The host copies a core's firmware
+  image to the start of the core's reserved memory, releases the core from
+  reset, and the core starts at the first word of the image.
+
+  A core reports to the host with interrupts and the host reports to a core
+  through the bits of the APCS IPC register, which is a mailbox.
+
+properties:
+  compatible:
+    enum:
+      - qcom,ipq8074-nss
+
+  reg:
+    items:
+      - description: The core's control registers
+      - description: The core's on-chip memory
+
+  reg-names:
+    items:
+      - const: core
+      - const: imem
+
+  clocks:
+    items:
+      - description: NSS NOC clock
+      - description: NSS PTP reference clock
+      - description: NSS CSR clock
+      - description: NSS configuration clock
+      - description: NSS internal memory clock
+      - description: NSS NOC QoS generator reference clock
+      - description: Memory NOC to NSS AXI clock
+      - description: NSS NOC to system NOC clock
+      - description: NSS NOC timeout reference clock
+      - description: Crypto engine AXI clock
+      - description: Crypto engine APB clock
+      - description: NSS NOC clock of the crypto engine AXI
+      - description: NSS NOC clock of the crypto engine APB
+      - description: NSS NOC clock of the core's AHB
+      - description: The core's clock
+      - description: The core's AHB clock
+      - description: The core's AXI clock
+      - description: The core's MPT clock
+      - description: The core's non-cached AXI clock
+
+  clock-names:
+    items:
+      - const: noc
+      - const: ptp-ref
+      - const: csr
+      - const: cfg
+      - const: imem
+      - const: qosgen-ref
+      - const: mem-noc-axi
+      - const: snoc
+      - const: timeout-ref
+      - const: ce-axi
+      - const: ce-apb
+      - const: nssnoc-ce-axi
+      - const: nssnoc-ce-apb
+      - const: nssnoc-ahb
+      - const: core
+      - const: ahb
+      - const: axi
+      - const: mpt
+      - const: nc-axi
+
+  resets:
+    items:
+      - description: Clamp of the core's clocks and resets
+      - description: Clamp of the core
+      - description: The core's AXI bus
+      - description: The core's AHB bus
+      - description: The core's non-cached AXI bus
+
+  reset-names:
+    items:
+      - const: clkrst-clamp
+      - const: core-clamp
+      - const: axi
+      - const: ahb
+      - const: nc-axi
+
+  interrupts:
+    minItems: 9
+    maxItems: 10
+    description:
+      The interrupts the core raises towards the host, one for each purpose.
+      The second core has none for the profiler.
+
+  interrupt-names:
+    minItems: 9
+    items:
+      - const: empty-buffer-sos
+      - const: empty-buffer-queue
+      - const: tx-unblocked
+      - const: data-queue-0
+      - const: data-queue-1
+      - const: data-queue-2
+      - const: data-queue-3
+      - const: coredump-complete
+      - const: paged-empty-buffer-sos
+      - const: profile-dma
+
+  mboxes:
+    items:
+      - description: The host has put buffers into the empty buffer queue
+      - description: The host has put something into the data and command
+          queue
+      - description: The host can take packets again
+      - description: The firmware is to dump its state
+      - description: The host has put buffers into the paged empty buffer
+          queue
+
+  mbox-names:
+    items:
+      - const: empty-buffer-queue
+      - const: data-command-queue
+      - const: tx-unblocked
+      - const: trigger-coredump
+      - const: empty-paged-buffer-queue
+
+  memory-region:
+    maxItems: 1
+    description:
+      The memory the core's firmware image is copied to and runs from.
+
+  firmware-name:
+    maxItems: 1
+    description: The firmware image of this core.
+
+  qcom,ppe:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description:
+      The Ethernet switch whose EDMA rings the firmware of this core drives.
+      Only the core that is wired to the EDMA has it.
+
+required:
+  - compatible
+  - reg
+  - reg-names
+  - clocks
+  - clock-names
+  - resets
+  - reset-names
+  - interrupts
+  - interrupt-names
+  - mboxes
+  - mbox-names
+  - memory-region
+  - firmware-name
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/clock/qcom,gcc-ipq8074.h>
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+
+    nss@39400000 {
+        compatible = "qcom,ipq8074-nss";
+        reg = <0x39400000 0x1000>, <0x38030000 0x30000>;
+        reg-names = "core", "imem";
+        clocks = <&gcc GCC_NSS_NOC_CLK>,
+                 <&gcc GCC_NSS_PTP_REF_CLK>,
+                 <&gcc GCC_NSS_CSR_CLK>,
+                 <&gcc GCC_NSS_CFG_CLK>,
+                 <&gcc GCC_NSS_IMEM_CLK>,
+                 <&gcc GCC_NSSNOC_QOSGEN_REF_CLK>,
+                 <&gcc GCC_MEM_NOC_NSS_AXI_CLK>,
+                 <&gcc GCC_NSSNOC_SNOC_CLK>,
+                 <&gcc GCC_NSSNOC_TIMEOUT_REF_CLK>,
+                 <&gcc GCC_NSS_CE_AXI_CLK>,
+                 <&gcc GCC_NSS_CE_APB_CLK>,
+                 <&gcc GCC_NSSNOC_CE_AXI_CLK>,
+                 <&gcc GCC_NSSNOC_CE_APB_CLK>,
+                 <&gcc GCC_NSSNOC_UBI1_AHB_CLK>,
+                 <&gcc GCC_UBI1_CORE_CLK>,
+                 <&gcc GCC_UBI1_AHB_CLK>,
+                 <&gcc GCC_UBI1_AXI_CLK>,
+                 <&gcc GCC_UBI1_MPT_CLK>,
+                 <&gcc GCC_UBI1_NC_AXI_CLK>;
+        clock-names = "noc", "ptp-ref", "csr", "cfg", "imem", "qosgen-ref",
+                      "mem-noc-axi", "snoc", "timeout-ref", "ce-axi",
+                      "ce-apb", "nssnoc-ce-axi", "nssnoc-ce-apb",
+                      "nssnoc-ahb", "core", "ahb", "axi", "mpt", "nc-axi";
+        resets = <&gcc GCC_UBI1_CLKRST_CLAMP_ENABLE>,
+                 <&gcc GCC_UBI1_CORE_CLAMP_ENABLE>,
+                 <&gcc GCC_UBI1_AXI_ARES>,
+                 <&gcc GCC_UBI1_AHB_ARES>,
+                 <&gcc GCC_UBI1_NC_AXI_ARES>;
+        reset-names = "clkrst-clamp", "core-clamp", "axi", "ahb", "nc-axi";
+        interrupts = <GIC_SPI 390 IRQ_TYPE_EDGE_RISING>,
+                     <GIC_SPI 391 IRQ_TYPE_EDGE_RISING>,
+                     <GIC_SPI 392 IRQ_TYPE_EDGE_RISING>,
+                     <GIC_SPI 393 IRQ_TYPE_EDGE_RISING>,
+                     <GIC_SPI 394 IRQ_TYPE_EDGE_RISING>,
+                     <GIC_SPI 395 IRQ_TYPE_EDGE_RISING>,
+                     <GIC_SPI 396 IRQ_TYPE_EDGE_RISING>,
+                     <GIC_SPI 397 IRQ_TYPE_EDGE_RISING>,
+                     <GIC_SPI 398 IRQ_TYPE_EDGE_RISING>;
+        interrupt-names = "empty-buffer-sos", "empty-buffer-queue",
+                          "tx-unblocked", "data-queue-0", "data-queue-1",
+                          "data-queue-2", "data-queue-3", "coredump-complete",
+                          "paged-empty-buffer-sos";
+        mboxes = <&apcs_glb 19>, <&apcs_glb 20>, <&apcs_glb 21>,
+                 <&apcs_glb 22>, <&apcs_glb 23>;
+        mbox-names = "empty-buffer-queue", "data-command-queue",
+                     "tx-unblocked", "trigger-coredump",
+                     "empty-paged-buffer-queue";
+        memory-region = <&nss1_mem>;
+        firmware-name = "qca-nss1.bin";
+    };

@@ -1,0 +1,40 @@
+From: OpenWrt NSS adaptation <noreply@invalid>
+Subject: [PATCH] net: ethernet: qualcomm: add the NSS firmware loader
+
+Hook the NSS firmware loader (drivers/net/ethernet/qualcomm/nss) into
+Kconfig and the Makefile. The loader starts the packet processing cores
+of IPQ807x with the NSS firmware and works with the IPQ807x Ethernet
+driver while it does so.
+---
+--- a/drivers/net/ethernet/qualcomm/Kconfig
++++ b/drivers/net/ethernet/qualcomm/Kconfig
+@@ -103,6 +103,19 @@
+ 	  To compile this driver as a module, choose M here. The module
+ 	  will be called ipq807x-eth.
+ 
++config QCOM_NSS
++	tristate "Qualcomm NSS firmware loader"
++	depends on QCOM_IPQ807X_ETH
++	select FW_LOADER
++	help
++	  Loads the NSS firmware into the packet processing cores of the
++	  Qualcomm IPQ807x SoCs, releases the cores and waits until the
++	  firmware of each says that it is up. Each core runs its firmware
++	  once in a boot of the system.
++
++	  To compile this driver as a module, choose M here. The module
++	  will be called qcom-nss.
++
+ 
+ source "drivers/net/ethernet/qualcomm/rmnet/Kconfig"
+ 
+--- a/drivers/net/ethernet/qualcomm/Makefile
++++ b/drivers/net/ethernet/qualcomm/Makefile
+@@ -12,6 +12,7 @@
+ qca_ppe-objs := qca_ppe_main.o qca_ppe_vlan.o qca_ppe_scheduler.o
+ obj-$(CONFIG_QCOM_EDMA) += qca_edma.o
+ obj-$(CONFIG_QCOM_IPQ807X_ETH) += ipq807x/
++obj-$(CONFIG_QCOM_NSS) += nss/
+ 
+ obj-y += emac/
+ 

@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: GPL-2.0-or-later OR MIT
+
+/*
+ * The two NSS (network subsystem) cores of IPQ807x. Each core runs its own
+ * firmware image, which the host copies to the start of the core's reserved
+ * memory. Core 0 drives rings of the Ethernet switch's EDMA.
+ */
+
+/ {
+	reserved-memory {
+		/delete-node/ nss@40000000;
+
+		nss0_mem: nss@40000000 {
+			no-map;
+			reg = <0x0 0x40000000 0x0 0x00800000>;
+		};
+
+		nss1_mem: nss@40800000 {
+			no-map;
+			reg = <0x0 0x40800000 0x0 0x00800000>;
+		};
+	};
+};
+
+&soc {
+	nss0: nss@39000000 {
+		compatible = "qcom,ipq8074-nss";
+		reg = <0x39000000 0x1000>, <0x38000000 0x30000>;
+		reg-names = "core", "imem";
+		clocks = <&gcc GCC_NSS_NOC_CLK>,
+			 <&gcc GCC_NSS_PTP_REF_CLK>,
+			 <&gcc GCC_NSS_CSR_CLK>,
+			 <&gcc GCC_NSS_CFG_CLK>,
+			 <&gcc GCC_NSS_IMEM_CLK>,
+			 <&gcc GCC_NSSNOC_QOSGEN_REF_CLK>,
+			 <&gcc GCC_MEM_NOC_NSS_AXI_CLK>,
+			 <&gcc GCC_NSSNOC_SNOC_CLK>,
+			 <&gcc GCC_NSSNOC_TIMEOUT_REF_CLK>,
+			 <&gcc GCC_NSS_CE_AXI_CLK>,
+			 <&gcc GCC_NSS_CE_APB_CLK>,
+			 <&gcc GCC_NSSNOC_CE_AXI_CLK>,
+			 <&gcc GCC_NSSNOC_CE_APB_CLK>,
+			 <&gcc GCC_NSSNOC_UBI0_AHB_CLK>,
+			 <&gcc GCC_UBI0_CORE_CLK>,
+			 <&gcc GCC_UBI0_AHB_CLK>,
+			 <&gcc GCC_UBI0_AXI_CLK>,
+			 <&gcc GCC_UBI0_MPT_CLK>,
+			 <&gcc GCC_UBI0_NC_AXI_CLK>;
+		clock-names = "noc", "ptp-ref", "csr", "cfg", "imem", "qosgen-ref",
+			      "mem-noc-axi", "snoc", "timeout-ref", "ce-axi",
+			      "ce-apb", "nssnoc-ce-axi", "nssnoc-ce-apb",
+			      "nssnoc-ahb", "core", "ahb", "axi", "mpt", "nc-axi";
+		assigned-clocks = <&gcc NSS_CE_CLK_SRC>,
+				  <&gcc UBI_MPT_CLK_SRC>,
+				  <&gcc GCC_UBI0_CORE_CLK>;
+		assigned-clock-rates = <200000000>, <25000000>, <748800000>;
+		resets = <&gcc GCC_UBI0_CLKRST_CLAMP_ENABLE>,
+			 <&gcc GCC_UBI0_CORE_CLAMP_ENABLE>,
+			 <&gcc GCC_UBI0_AXI_ARES>,
+			 <&gcc GCC_UBI0_AHB_ARES>,
+			 <&gcc GCC_UBI0_NC_AXI_ARES>;
+		reset-names = "clkrst-clamp", "core-clamp", "axi", "ahb",
+			      "nc-axi";
+		interrupts = <GIC_SPI 377 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SPI 378 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SPI 379 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SPI 380 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SPI 381 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SPI 382 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SPI 383 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SPI 384 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SPI 385 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SPI 386 IRQ_TYPE_EDGE_RISING>;
+		interrupt-names = "empty-buffer-sos", "empty-buffer-queue",
+				  "tx-unblocked", "data-queue-0", "data-queue-1",
+				  "data-queue-2", "data-queue-3", "coredump-complete",
+				  "paged-empty-buffer-sos", "profile-dma";
+		mboxes = <&apcs_glb 13>,
+			 <&apcs_glb 14>,
+			 <&apcs_glb 15>,
+			 <&apcs_glb 16>,
+			 <&apcs_glb 17>;
+		mbox-names = "empty-buffer-queue", "data-command-queue",
+			     "tx-unblocked", "trigger-coredump",
+			     "empty-paged-buffer-queue";
+		memory-region = <&nss0_mem>;
+		firmware-name = "qca-nss0.bin";
+		qcom,ppe = <&switch>;
+		status = "disabled";
+	};
+
+	nss1: nss@39400000 {
+		compatible = "qcom,ipq8074-nss";
+		reg = <0x39400000 0x1000>, <0x38030000 0x30000>;
+		reg-names = "core", "imem";
+		clocks = <&gcc GCC_NSS_NOC_CLK>,
+			 <&gcc GCC_NSS_PTP_REF_CLK>,
+			 <&gcc GCC_NSS_CSR_CLK>,
+			 <&gcc GCC_NSS_CFG_CLK>,
+			 <&gcc GCC_NSS_IMEM_CLK>,
+			 <&gcc GCC_NSSNOC_QOSGEN_REF_CLK>,
+			 <&gcc GCC_MEM_NOC_NSS_AXI_CLK>,
+			 <&gcc GCC_NSSNOC_SNOC_CLK>,
+			 <&gcc GCC_NSSNOC_TIMEOUT_REF_CLK>,
+			 <&gcc GCC_NSS_CE_AXI_CLK>,
+			 <&gcc GCC_NSS_CE_APB_CLK>,
+			 <&gcc GCC_NSSNOC_CE_AXI_CLK>,
+			 <&gcc GCC_NSSNOC_CE_APB_CLK>,
+			 <&gcc GCC_NSSNOC_UBI1_AHB_CLK>,
+			 <&gcc GCC_UBI1_CORE_CLK>,
+			 <&gcc GCC_UBI1_AHB_CLK>,
+			 <&gcc GCC_UBI1_AXI_CLK>,
+			 <&gcc GCC_UBI1_MPT_CLK>,
+			 <&gcc GCC_UBI1_NC_AXI_CLK>;
+		clock-names = "noc", "ptp-ref", "csr", "cfg", "imem", "qosgen-ref",
+			      "mem-noc-axi", "snoc", "timeout-ref", "ce-axi",
+			      "ce-apb", "nssnoc-ce-axi", "nssnoc-ce-apb",
+			      "nssnoc-ahb", "core", "ahb", "axi", "mpt", "nc-axi";
+		assigned-clocks = <&gcc NSS_CE_CLK_SRC>,
+				  <&gcc UBI_MPT_CLK_SRC>,
+				  <&gcc GCC_UBI1_CORE_CLK>;
+		assigned-clock-rates = <200000000>, <25000000>, <748800000>;
+		resets = <&gcc GCC_UBI1_CLKRST_CLAMP_ENABLE>,
+			 <&gcc GCC_UBI1_CORE_CLAMP_ENABLE>,
+			 <&gcc GCC_UBI1_AXI_ARES>,
+			 <&gcc GCC_UBI1_AHB_ARES>,
+			 <&gcc GCC_UBI1_NC_AXI_ARES>;
+		reset-names = "clkrst-clamp", "core-clamp", "axi", "ahb",
+			      "nc-axi";
+		interrupts = <GIC_SPI 390 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SPI 391 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SPI 392 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SPI 393 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SPI 394 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SPI 395 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SPI 396 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SPI 397 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SPI 398 IRQ_TYPE_EDGE_RISING>;
+		interrupt-names = "empty-buffer-sos", "empty-buffer-queue",
+				  "tx-unblocked", "data-queue-0", "data-queue-1",
+				  "data-queue-2", "data-queue-3", "coredump-complete",
+				  "paged-empty-buffer-sos";
+		mboxes = <&apcs_glb 19>,
+			 <&apcs_glb 20>,
+			 <&apcs_glb 21>,
+			 <&apcs_glb 22>,
+			 <&apcs_glb 23>;
+		mbox-names = "empty-buffer-queue", "data-command-queue",
+			     "tx-unblocked", "trigger-coredump",
+			     "empty-paged-buffer-queue";
+		memory-region = <&nss1_mem>;
+		firmware-name = "qca-nss1.bin";
+		status = "disabled";
+	};
+};

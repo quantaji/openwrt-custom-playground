@@ -16,3 +16,20 @@ define KernelPackage/ipq807x-eth/description
 endef
 
 $(eval $(call KernelPackage,ipq807x-eth))
+
+define KernelPackage/qcom-nss
+  SUBMENU:=$(NETWORK_DEVICES_MENU)
+  TITLE:=Qualcomm NSS firmware loader
+  DEPENDS:=@TARGET_qualcommax_ipq807x +kmod-ipq807x-eth +nss-firmware-ipq807x
+  KCONFIG:=CONFIG_QCOM_NSS
+  FILES:=$(LINUX_DIR)/drivers/net/ethernet/qualcomm/nss/qcom-nss.ko
+  AUTOLOAD:=$(call AutoLoad,19,qcom-nss)
+endef
+
+define KernelPackage/qcom-nss/description
+  Loads the NSS firmware into the two packet processing cores of the
+  Qualcomm IPQ807x SoCs and starts them. Each core runs its firmware once
+  in a boot of the system.
+endef
+
+$(eval $(call KernelPackage,qcom-nss))
