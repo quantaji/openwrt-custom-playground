@@ -41,6 +41,11 @@ static void *nss_block_alloc(struct nss_core *core, size_t size,
 	if (!block->cpu)
 		return NULL;
 
+	if (!nss_ddr_fits(block->dma, size)) {
+		dev_err(core->dev, "设备地址不在固件可访问的主机内存里 %pad\n", &block->dma);
+		dma_free_coherent(core->dev, size, block->cpu, block->dma);
+		return NULL;
+	}
 	block->size = size;
 	slot->num_blocks++;
 	*dma = block->dma;
@@ -187,10 +192,9 @@ int nss_rings_setup(struct nss_core *core)
 	struct nss_if_mem_map *map = core->if_map;
 	int i;
 
-	if (!nss_block_alloc(core, pitch * soc->n2h_rings,
-			     &core->n2h_ring_dma) ||
-	    !nss_block_alloc(core, pitch * soc->h2n_rings,
-			     &core->h2n_ring_dma)) {
+	core->n2h = nss_block_alloc(core, pitch * soc->n2h_rings, &core->n2h_ring_dma);
+	core->h2n = nss_block_alloc(core, pitch * soc->h2n_rings, &core->h2n_ring_dma);
+	if (!core->n2h || !core->h2n) {
 		dev_err(core->dev, "no memory for the rings\n");
 		return -ENOMEM;
 	}

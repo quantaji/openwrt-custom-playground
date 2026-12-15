@@ -165,14 +165,20 @@ out:
  * The firmware writes the magic into the shared structure, then raises this
  * interrupt and keeps raising it while it has no buffers. One that finds no
  * magic is left to pass. The first one that does is taken for the firmware
- * being up and the interrupt is switched off: nobody gives it buffers yet.
+ * being up. After the command handshake the same IRQ requests buffers.
  * Being up says nothing about the ring handlers: their numbers were seen in
  * the shared structure only after this interrupt, or not at all.
  */
 irqreturn_t nss_ready_irq(int irq, void *data)
 {
 	struct nss_core *core = data;
-	u32 magic = le32_to_cpu(READ_ONCE(core->if_map->magic));
+	u32 magic;
+
+	if (READ_ONCE(core->sos_mode)) {
+		nss_sos(core);
+		return IRQ_HANDLED;
+	}
+	magic = le32_to_cpu(READ_ONCE(core->if_map->magic));
 
 	core->ready_irq_count++;
 	core->ready_magic_seen = magic;

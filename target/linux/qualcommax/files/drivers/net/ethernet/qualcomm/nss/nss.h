@@ -12,10 +12,15 @@
 #include <linux/interrupt.h>
 #include <linux/ktime.h>
 #include <linux/types.h>
+#include <linux/spinlock.h>
+#include <linux/wait.h>
 
 struct clk_bulk_data;
 struct device;
 struct reset_control;
+struct platform_device;
+struct nss_ipc;
+struct nss_records;
 
 /* Registers of a core */
 #define NSS_REG_RESET_CTRL		0x04
@@ -148,6 +153,11 @@ struct nss_block {
 struct nss_boot_slot {
 	struct device *dev;
 	bool released;
+	spinlock_t lock;
+	wait_queue_head_t idle;
+	unsigned int callers;
+	struct nss_ipc *binding;
+	struct nss_records *records;
 	struct nss_block blocks[NSS_MAX_BLOCKS];
 	unsigned int num_blocks;
 };
@@ -163,6 +173,7 @@ struct nss_core {
 	struct device *dev;
 	const struct nss_soc_data *soc;
 	struct nss_boot_slot *slot;
+	struct nss_ipc *ipc;
 
 	void __iomem *regs;
 	/* The core's on-chip memory, and how much of it has been given out */
@@ -185,6 +196,8 @@ struct nss_core {
 
 	struct nss_if_mem_map *if_map;
 	/* The two blocks that hold the rings, firmware to host and back */
+	void *n2h, *h2n;
+	bool sos_mode;
 	dma_addr_t n2h_ring_dma;
 	dma_addr_t h2n_ring_dma;
 
@@ -225,5 +238,19 @@ irqreturn_t nss_ready_irq(int irq, void *data);
 int nss_meminfo_setup(struct nss_core *core);
 int nss_rings_setup(struct nss_core *core);
 void nss_mem_free(struct nss_core *core);
+
+/* 两核都能访问的主机内存，不含两份固件的保留区。 */
+static inline bool nss_ddr_fits(dma_addr_t addr, size_t size)
+{
+	return addr >= 0x41000000 && addr <= U32_MAX && size &&
+	       size - 1 <= U32_MAX - addr;
+}
+
+int nss_ipc_get(struct platform_device *pdev, struct nss_core *core);
+void nss_ipc_unwind(struct nss_core *core);
+int nss_ipc_clear(struct nss_core *core);
+int nss_ipc_start(struct nss_core *core);
+void nss_ipc_stop(struct nss_core *core, bool shutdown);
+void nss_sos(struct nss_core *core);
 
 #endif /* __QCOM_NSS_H */

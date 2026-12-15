@@ -168,7 +168,7 @@ static void nss_boot_undo(struct nss_core *core)
 	struct device *dev = core->dev;
 	int ret, gate;
 
-	nss_core_halt(core);
+	nss_ipc_stop(core, false);
 	dev_info(dev, "reset written to the core, its memory and clocks are kept until reboot\n");
 
 	if (core->eth_dev) {
@@ -303,9 +303,15 @@ static int nss_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	ret = clk_bulk_prepare_enable(core->num_clks, core->clks);
+	ret = nss_ipc_get(pdev, core);
 	if (ret)
+		return ret;
+
+	ret = clk_bulk_prepare_enable(core->num_clks, core->clks);
+	if (ret) {
+		nss_ipc_unwind(core);
 		return dev_err_probe(dev, ret, "cannot enable the clocks\n");
+	}
 
 	nss_core_assert_reset(core);
 
@@ -342,6 +348,9 @@ static int nss_probe(struct platform_device *pdev)
 		goto err_irq;
 	}
 
+	ret = nss_ipc_clear(core);
+	if (ret)
+		goto err_irq;
 	enable_irq(core->ready_irq);
 
 	if (core->eth_dev) {
@@ -367,6 +376,13 @@ static int nss_probe(struct platform_device *pdev)
 		return ret;
 	}
 
+	synchronize_irq(core->ready_irq);
+	ret = nss_ipc_start(core);
+	if (ret) {
+		dev_err(dev, "通信建立失败 %d\n", ret);
+		nss_boot_undo(core);
+		return ret;
+	}
 	core->state = NSS_STATE_READY;
 
 	if (core->eth_dev)
@@ -387,6 +403,7 @@ err_mem:
 	nss_mem_free(core);
 err_clk:
 	clk_bulk_disable_unprepare(core->num_clks, core->clks);
+	nss_ipc_unwind(core);
 	return ret;
 }
 
@@ -410,7 +427,7 @@ static void nss_shutdown(struct platform_device *pdev)
 
 	if (core->state == NSS_STATE_RELEASED ||
 	    core->state == NSS_STATE_READY)
-		nss_core_halt(core);
+		nss_ipc_stop(core, true);
 }
 
 static const struct nss_soc_data ipq8074_nss_data = {
@@ -446,6 +463,12 @@ static struct platform_driver nss_driver = {
 /* There is no exit: a core that has run cannot be started again */
 static int __init nss_init(void)
 {
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(nss_slots); i++) {
+		spin_lock_init(&nss_slots[i].lock);
+		init_waitqueue_head(&nss_slots[i].idle);
+	}
 	return platform_driver_register(&nss_driver);
 }
 module_init(nss_init);
